@@ -10,8 +10,10 @@
  *   so a layout can name it: import.meta.env.DEV ? "/src/client.tsx" : "/static/client.js"
  * - JSX is hono/jsx (Vite does not read tsconfig's jsxImportSource), and hono is one copy (dedupe)
  * - In the browser hono/jsx is hono/jsx/dom, so the code that renders to a string is not sent
+ * - While developing, the page reloads when a file the server uses changes. An island, and what only islands use,
+ *   is left to the browser's own update
  */
-import type { Plugin } from "vite";
+import type { EnvironmentModuleNode, Plugin } from "vite";
 
 const BROWSER_JSX: Record<string, string> = {
   "hono/jsx": "hono/jsx/dom",
@@ -19,8 +21,24 @@ const BROWSER_JSX: Record<string, string> = {
   "hono/jsx/jsx-dev-runtime": "hono/jsx/dom/jsx-dev-runtime",
 };
 
+/**
+ * Whether the server uses this module outside of an island. What an island draws is replaced by the browser,
+ * so a path through an island does not count; a path that reaches the top of the server does
+ */
+const usedByServer = (
+  module: EnvironmentModuleNode,
+  seen = new Set<EnvironmentModuleNode>(),
+): boolean => {
+  if (seen.has(module)) return false;
+  seen.add(module);
+  if (module.file?.endsWith(".island.tsx")) return false;
+  if (module.importers.size === 0) return true;
+  return [...module.importers].some((importer) => usedByServer(importer, seen));
+};
+
 export const honoKitUi = ({ client = "src/client.tsx" }: { client?: string } = {}): Plugin[] => {
   let src = "";
+  const clientFile = client.replace(/^src\//, "");
   return [
     {
       name: "hono-kit-ui:config",
@@ -68,6 +86,21 @@ const __Wrapped = (props) => __Island({ name: ${JSON.stringify(name)}, component
 export default __Wrapped;
 `,
         );
+      },
+    },
+    {
+      name: "hono-kit-ui:reload",
+      apply: "serve",
+      transform(code, id) {
+        // A page may have no island, and nothing else makes it listen to the dev server
+        if (this.environment.config.consumer !== "client" || id !== `${src}${clientFile}`) return;
+        return `import "/@vite/client";\n${code}`;
+      },
+      hotUpdate({ modules, server }) {
+        if (this.environment.config.consumer !== "server") return;
+        if (modules.some((module) => usedByServer(module))) {
+          server.environments.client.hot.send({ type: "full-reload" });
+        }
       },
     },
   ];
