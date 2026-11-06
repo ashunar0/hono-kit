@@ -33,6 +33,9 @@
     "typecheck": "tsc -p tsconfig.build.json --noEmit",
     "prepack": "pnpm build"
   },
+  "dependencies": {
+    "vite-plugin-hono-jsx": "^0.1.0"
+  },
   "peerDependencies": {
     "hono": "^4.13.1",
     "vite": ">=8"
