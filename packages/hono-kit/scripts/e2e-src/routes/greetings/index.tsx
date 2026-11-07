@@ -4,11 +4,10 @@
 import { createEndpoint } from "hono-kit";
 import { z } from "zod";
 import { allowAnonymous } from "hono-kit";
+import { GreetingPage } from "#/components/greeting";
 
 const greeting = z.object({ name: z.string() });
 type Greeting = z.infer<typeof greeting>;
-
-const GreetingPage = ({ name }: Greeting) => <p>Hello, {name}</p>;
 
 export const GET = createEndpoint(
   {
