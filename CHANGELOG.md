@@ -2,6 +2,21 @@
 
 What changed in each version of hono-kit, and how to rewrite an app for what breaks. Versions before 0.6.0 are not listed.
 
+## Unreleased
+
+### Breaking
+
+- **hono-kit runs on Hono v5, and no longer on v4.** To rewrite an app: in `package.json`, set `hono` to `^5.0.0`, and on Node `@hono/node-server` to `^2.1.11`. Hono v5 needs Node 22.12 or later. How endpoints are written and what they answer do not change
+- What Hono v5 itself changes can still reach an app (its [Migration Guide](https://github.com/honojs/hono/blob/main/docs/MIGRATION.md)). For example, a thrown value that is not an `Error` now goes to `onError` (a 500 as JSON, logged) instead of failing outside the app, and cookies signed under v4 no longer verify
+
+### Changed
+
+- Endpoints use `defineHandler` from `hono/handler`, and the copy in hono-kit (`src/define-handler.ts`) is gone
+
+### Changed (template)
+
+- New apps start on Hono v5, and the Node template on `@hono/node-server` 2
+
 ## 0.18.1
 
 ### Fixed

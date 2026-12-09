@@ -28,7 +28,7 @@ hono-kit を作る側のメモ。決めたことの理由と、まだ決めて�
 - **名前は `create〜`**。Hono v5 は `define〜` に移るので、ぶつからない。endpoint は `createEndpoint`（hono-kit では route をリソースの意味で使うので、`createRoute` にはしない）
 - **一覧の上限は lint で求めない**。上限を付けるかは運用の判断で、付けなくても hono-kit の形は崩れない。1 つしか無いリソース（`/me/profile`）や、件数が別の所で決まる集計で、lint を黙らせる行が要る場面が続いた
 - **成功の body は実行時にもスキーマに通す**。型は形の違いを止めるが、余計な項目（行をそのまま渡すと他の列まで出る）と `as` で型だけ付いた値は通してしまう。通した後の値を返すので、宣言に無い項目は落ちる。合わなければアプリのバグなので 500。Hono v5 の `defineHandler` も `response` を同じように確かめる
-- **endpoint は Hono v5 の `defineHandler` の上に作る**。入力の検証と、handler の前に並べる middleware（`auth`）は defineHandler に任せる。v5 が出るまでは `src/define-handler.ts` に写して使い、出たら `hono/factory` に向け直して消す。defineHandler の `response` は使わない。渡すと handler は宣言した成功の値か JSON 以外の Response しか返せず、失敗を宣言して型に載せられないから。成功の検証・失敗の宣言と番号・形式の選び分けは `reply` が持つ。Hono Kit が足すのは、この `reply` と、`auth` を必須にする型と、置き場所（ディレクトリが URL）
+- **endpoint は Hono v5 の `defineHandler` の上に作る**。入力の検証は `hono/handler` の defineHandler に任せる。middleware（`auth`）は defineHandler に渡さず、hono-kit の側で順に呼ぶ。渡すと、エラーは投げた場所で `onError` に渡るので、入力エラーを `VALIDATION_ERROR` に変換する処理まで届かず、middleware の `await next()` も例外を投げなくなる。defineHandler の `response` は使わない。渡すと handler は宣言した成功の値か JSON 以外の Response しか返せず、失敗を宣言して型に載せられないから。成功の検証・失敗の宣言と番号・形式の選び分けは `reply` が持つ。Hono Kit が足すのは、この `reply` と、`auth` を必須にする型と、置き場所（ディレクトリが URL）
 - **アーキテクチャは `presets/domains/` にファイルで置く**。npm には出さず、使うプロジェクトが写して持つ（shadcn と同じ）。決まりの文面がまだ動くので、パッケージにすると版を上げるたびに追いかけることになる
 
 ## 未決

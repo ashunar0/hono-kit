@@ -1,8 +1,8 @@
 import { Hono, type MiddlewareHandler, type ToSchema } from "hono";
+import { defineHandler } from "hono/handler";
 import { HTTPException } from "hono/http-exception";
 import type { Context } from "hono";
 import type { H, ParamKeys } from "hono/types";
-import { defineHandler } from "./define-handler.js";
 import {
   buildEndpoint,
   provideDeps,
@@ -74,6 +74,27 @@ const asValidationError =
 type StandardIssues = Parameters<typeof invalid>[0];
 
 /**
+ * Runs the middleware around the validation and the handler, letting what they throw pass through every
+ * `await next()`. defineHandler takes middleware too, but it gives an error to onError where it is thrown, so a
+ * failed input would never reach asValidationError
+ */
+const around =
+  (middleware: H[], run: H): H =>
+  async (c, next) => {
+    const dispatch = async (i: number): Promise<void> => {
+      const current = middleware[i] as MiddlewareHandler | undefined;
+      if (current === undefined) {
+        c.res = (await run(c, next)) as Response;
+        return;
+      }
+      const res = await current(c, () => dispatch(i + 1));
+      if (res) c.res = res;
+    };
+    await dispatch(0);
+    return c.res;
+  };
+
+/**
  * The app's root, instead of `new Hono()`: `createApp({ makeDeps })` in src/main.ts.
  * It reads the clock once per request into c.get("now"), puts makeDeps' result in c.var.deps,
  * and answers every failure through onError, a path no endpoint has too (NOT_FOUND, as JSON like the rest). Add the app's middleware after it, then registerRoutes(app) last.
@@ -134,22 +155,19 @@ export const createEndpoint = <const D extends EndpointDeclaration>(
   const config: D = checked;
   const [route, handler] = buildEndpoint(config as AsRoute<D>, fn);
   const { param, query, header, cookie, json } = route.request ?? {};
-  // auth and the route's middleware run first, then the input is validated, then the handler (Hono's defineHandler).
+  // auth and the route's middleware run first, then the input is validated (Hono's defineHandler), then the handler.
   // Its `response` is not used: with it, the handler could not return a declared failure. reply checks the success
   const middleware = [route.auth, route.middleware ?? [], json ? [requireJsonBody] : []].flat();
-  const defined = defineHandler({ param, query, header, cookie, json })(
-    ...middleware,
-    (c: Context) => {
-      started.add(c);
-      return (handler as (c: Context) => unknown)(c);
-    },
-  );
+  const validated = defineHandler({ param, query, header, cookie, json })((c: Context) => {
+    started.add(c);
+    return (handler as (c: Context) => unknown)(c);
+  });
 
   // DECLARATION is a brand with no runtime value: nothing to assign, only to assert
   // rememberFormat goes first so that a failure thrown by auth or validation still knows it is for a page
   return [
     rememberFormat(route),
-    Object.assign(asValidationError(defined as H), { [ROUTE]: route }),
+    Object.assign(asValidationError(around(middleware, validated as H)), { [ROUTE]: route }),
   ] as unknown as Endpoint<D>;
 };
 
