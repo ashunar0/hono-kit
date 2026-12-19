@@ -3,8 +3,8 @@
   "name": "__APP_NAME__",
   "main": "src/main.ts",
   "compatibility_date": "2026-09-01",
-  // Writes src/routes.gen.ts before wrangler dev and wrangler deploy, and again while dev runs when src/routes changes
-  "build": { "command": "pnpm hnk prepare", "watch_dir": "src/routes" },
+  // Writes src/routes.gen.ts before wrangler dev and wrangler deploy, and again while dev runs when one of these directories changes
+  "build": { "command": "pnpm hnk prepare", "watch_dir": ["src/routes", "src/crons", "src/jobs"] },
   "d1_databases": [
     {
       "binding": "DB",

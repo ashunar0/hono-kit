@@ -17,7 +17,40 @@
 - Tests: call `cron.run({ deps, now })`
 - On Workers, `createWorker({ scheduled })` still takes a hand-written handler with what Workers passes (`{ deps, now, controller, env, ctx }`), and `runScheduled(job, { deps, now })` runs a job from anywhere else (a script run by an outside cron)
 
+## jobs
+
+Work done after the response, from a queue, and tried again when it fails (a notice to Slack, a mail). hono-kit has no queue of its own: the app adds one, [hono-stack-queue](https://github.com/ashunar0/hono-stack/tree/main/packages/queue), with `pnpm add "github:ashunar0/hono-stack#<tag>&path:/packages/queue"`.
+
+- One job is one file in `src/jobs/`. It exports `job`:
+  ```ts
+  import { defineJob } from "@ashunar0/hono-stack-queue";
+  import type { JobContext } from "hono-kit";
+
+  export const job = defineJob({
+    name: "notify-signup",
+    schema: z.object({ userId: z.string() }),
+    run: async ({ userId }, { deps, now }: JobContext) => {
+      // now is when the job was sent, not when it ran. Throw when it fails
+    },
+  });
+  ```
+- `hnk prepare` lists them as `jobs` in `src/routes.gen.ts`, and stops when two have the same `name`. Files starting with `_` and tests are not jobs
+- Put the queue in deps, and send from a handler: `await c.var.deps.queue.send(job, { userId })`
+- Workers: in `src/main.ts`, `queue: cloudflareQueue(env.JOBS)` in `makeDeps`, and the consumer next to `createWorker`:
+  ```ts
+  export default {
+    ...createWorker({ makeDeps, fetch: buildApp().fetch, crons }),
+    queue: cloudflareConsumer(jobs, (env: Env, _ctx, { now }) => ({ deps: makeDeps(env), now })),
+  };
+  ```
+  Add the queue to `wrangler.jsonc` and `env.d.ts`: `"queues": { "producers": [{ "binding": "JOBS", "queue": "<name>" }], "consumers": [{ "queue": "<name>", "max_retries": 3 }] }`. `hnk prepare` stops when no consumer has `max_retries` of 3 or more. `build.watch_dir` in `wrangler.jsonc` needs `src/jobs` in it, or a job added while `wrangler dev` runs is not listed
+- Node: in `src/main.ts`, `export const jobQueue = sqliteQueue(process.env.JOBS_DB ?? "jobs.db")`, passed to `makeDeps` as `queue`. In `src/server.ts`, `const stopJobs = jobQueue.start(jobs, ({ now }) => ({ deps: makeDeps(), now }))`, and `await stopJobs()` on shutdown. Set `JOBS_DB` to `:memory:` in `vitest.config.ts`
+- Type it as `Queue` in deps (`queue: cloudflareQueue(env.JOBS) as Queue`), so a test can pass `memoryQueue()` instead and read `queue.sent`. Test the work itself with `job.run(body, { deps, now })`
+- A job may run twice (queues deliver at least once). When that would do harm, check in `run` whether it is done
+
 ## queue
+
+For a queue whose messages the app does not write itself. For the app's own work after a response, use `src/jobs` above.
 
 - Taking messages off: a job passed as `createWorker({ queue })`. It receives `{ deps, now, body }`, and on Workers the `message` (`attempts`, `id`), its `batch`, `env` and `ctx` too (with several queues, tell them apart by `batch.queue`); `now` is when the message was put on the queue. Return a `Result`: ok acks, err retries
 - Return err only for a failure that may go away when tried again. A failure that will not go away ends with ok, and leaves a record that the message was given up

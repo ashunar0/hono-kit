@@ -9,6 +9,8 @@
  * - crons: src/crons/**\/*.ts の `export const cron = createCron({ schedule: "..." }, ...)` の一覧。名前はファイルの場所。
  *   wrangler.jsonc があれば triggers.crons と見比べ、ずれていたら止める（片方だけ直すと、黙って動かなくなるので）。
  *   wrangler.jsonc は書き換えない
+ * - jobs: src/jobs/**\/*.ts の `export const job = defineJob({ name: "..." , ... })` の一覧。同じ name が 2 つあれば止める。
+ *   wrangler.jsonc があれば、キューの consumer と max_retries も見る
  *
  * export は oxc-parser で読む。読めないファイルや、endpoint の無い index.ts は、黙って抜かさず理由を出して止まる
  * （抜けたことに気づけないと、AI も人も直せないので）。--watch では止まらず、壊れている間は前の生成物のまま
@@ -87,11 +89,14 @@ const ENTRY_NAMES = ["index.ts", "index.tsx"];
 /** deps と bindings の型の出どころ。アプリの main.ts が makeDeps を export する */
 const MAIN = "main.ts";
 
-/** cron のファイル。_ で始まるものとテストは読まない（routes と同じ） */
-const isCronFile = (file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file) && !path.basename(file).startsWith("_");
+/** cron と job のファイル。_ で始まるものとテストは読まない（routes と同じ） */
+const isEntryFile = (file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file) && !path.basename(file).startsWith("_");
 
-/** `export const cron = createCron({ schedule: "..." }, ...)` の schedule。文字列で書いていなければ理由を積んで null */
-const scheduleOf = (file, problems) => {
+/**
+ * `export const <exported> = <callee>({ <key>: "..." }, ...)` の <key>。
+ * export が無いか、文字列で書いていなければ、理由（missing か notLiteral）を積んで null
+ */
+const literalOf = (file, { exported, callee, key, missing, notLiteral }, problems) => {
   const parsed = parseSync(file, fs.readFileSync(file, "utf8"));
   for (const error of parsed.errors) problems.push(`${file}: ${error.message}`);
   const declarators = parsed.program.body.flatMap((statement) =>
@@ -99,21 +104,49 @@ const scheduleOf = (file, problems) => {
       ? statement.declaration.declarations
       : [],
   );
-  const declarator = declarators.find((d) => d.id.type === "Identifier" && d.id.name === "cron");
+  const declarator = declarators.find((d) => d.id.type === "Identifier" && d.id.name === exported);
   if (!declarator) {
-    problems.push(`${file}: no cron export. Write export const cron = createCron({ schedule: "0 8 * * *" }, async ({ deps, now }) => { ... })`);
+    problems.push(`${file}: ${missing}`);
     return null;
   }
   const call = declarator.init;
-  const schedule =
-    call?.type === "CallExpression" && call.callee.type === "Identifier" && call.callee.name === "createCron"
-      ? call.arguments[0]?.properties?.find((p) => p.key?.name === "schedule")?.value
+  const value =
+    call?.type === "CallExpression" && call.callee.type === "Identifier" && call.callee.name === callee
+      ? call.arguments[0]?.properties?.find((p) => p.key?.name === key)?.value
       : undefined;
-  if (schedule?.type !== "Literal" || typeof schedule.value !== "string") {
-    problems.push(`${file}: write the cron as createCron({ schedule: "<a string>" }, ...), so the schedule can be compared with wrangler.jsonc`);
+  if (value?.type !== "Literal" || typeof value.value !== "string") {
+    problems.push(`${file}: ${notLiteral}`);
     return null;
   }
-  return schedule.value;
+  return value.value;
+};
+
+const CRON = {
+  exported: "cron",
+  callee: "createCron",
+  key: "schedule",
+  missing: 'no cron export. Write export const cron = createCron({ schedule: "0 8 * * *" }, async ({ deps, now }) => { ... })',
+  notLiteral: 'write the cron as createCron({ schedule: "<a string>" }, ...), so the schedule can be compared with wrangler.jsonc',
+};
+
+/** defineJob はキューのパッケージのもの。hono-kit は依存せず、書き方だけを決める */
+const JOB = {
+  exported: "job",
+  callee: "defineJob",
+  key: "name",
+  missing: 'no job export. Write export const job = defineJob({ name: "...", schema, run: async (body, { deps, now }) => { ... } })',
+  notLiteral: 'write the job as defineJob({ name: "<a string>", ... }), so two jobs with one name can be found',
+};
+
+/** 同じ name の job。キューは name で job を選ぶので、片方が動かなくなる */
+const duplicateJobs = (jobs) => {
+  const owners = new Map();
+  return jobs.flatMap(({ name, file }) => {
+    const owner = owners.get(name);
+    if (owner) return [`${file}: the job name "${name}" is also in ${owner}. Give each job its own name`];
+    owners.set(name, file);
+    return [];
+  });
 };
 
 /** JSONC（コメントと末尾のカンマ）を JSON として読む。文字列の中の // や , はそのまま */
@@ -124,16 +157,21 @@ const parseJsonc = (text) =>
       .replace(/("(?:\\.|[^"\\])*")|,(\s*[}\]])/g, (match, string, end) => string ?? end),
   );
 
-/** src/crons と wrangler.jsonc の triggers.crons のずれ。wrangler.jsonc が無ければ（Node）見ない */
-const wranglerProblems = (src, crons) => {
+/** キューが再実行する回数。これより少ないと、Cloudflare が途中でメッセージを消し、最後の失敗がログに残らない */
+const MAX_RETRIES = 3;
+
+/** src/crons・src/jobs と wrangler.jsonc のずれ。wrangler.jsonc が無ければ（Node）見ない */
+const wranglerProblems = (src, crons, jobs) => {
   const config = path.join(src, "..", "wrangler.jsonc");
   if (!fs.existsSync(config)) return [];
-  let triggers;
+  let parsed;
   try {
-    triggers = parseJsonc(fs.readFileSync(config, "utf8")).triggers?.crons ?? [];
+    parsed = parseJsonc(fs.readFileSync(config, "utf8"));
   } catch (error) {
-    return [`${config}: could not read it to compare with src/crons (${error.message})`];
+    return [`${config}: could not read it to compare with src/crons and src/jobs (${error.message})`];
   }
+  const triggers = parsed.triggers?.crons ?? [];
+  const consumers = parsed.queues?.consumers ?? [];
   const declared = new Set(crons.map((c) => c.schedule));
   return [
     ...[...declared]
@@ -142,6 +180,14 @@ const wranglerProblems = (src, crons) => {
     ...triggers
       .filter((schedule) => !declared.has(schedule))
       .map((schedule) => `${config}: "${schedule}" in triggers.crons has no cron in src/crons. Remove it, or add the cron`),
+    // どの consumer が job のものかは決められないので、条件に合うものが 1 つあればよい
+    ...(jobs.length > 0 && !consumers.some((consumer) => consumer.max_retries >= MAX_RETRIES)
+      ? [
+          consumers.length === 0
+            ? `${config}: src/jobs has jobs but queues.consumers is empty, so they never run. Add { "queue": "<name>", "max_retries": ${MAX_RETRIES} }`
+            : `${config}: no consumer in queues.consumers has "max_retries": ${MAX_RETRIES} or more, so a failing job in src/jobs may be dropped without a log. Write it on the consumer that runs the jobs`,
+        ]
+      : []),
   ];
 };
 
@@ -198,13 +244,20 @@ export const generate = (src) => {
   endpoints.sort(byPath);
 
   const cronsDir = path.join(src, "crons");
-  const cronFiles = fs.existsSync(cronsDir) ? filesIn(cronsDir).filter(isCronFile).sort() : [];
+  const cronFiles = fs.existsSync(cronsDir) ? filesIn(cronsDir).filter(isEntryFile).sort() : [];
   const crons = cronFiles.flatMap((file, i) => {
-    const schedule = scheduleOf(file, problems);
+    const schedule = literalOf(file, CRON, problems);
     const name = path.relative(cronsDir, file).replace(/\.tsx?$/, "").split(path.sep).join("/");
     return schedule === null ? [] : [{ name, schedule, module: `cron${i}` }];
   });
-  problems.push(...wranglerProblems(src, crons));
+
+  const jobsDir = path.join(src, "jobs");
+  const jobFiles = fs.existsSync(jobsDir) ? filesIn(jobsDir).filter(isEntryFile).sort() : [];
+  const jobs = jobFiles.flatMap((file, i) => {
+    const name = literalOf(file, JOB, problems);
+    return name === null ? [] : [{ name, file, module: `job${i}` }];
+  });
+  problems.push(...duplicateJobs(jobs), ...wranglerProblems(src, crons, jobs));
 
   if (problems.length > 0) return { problems };
 
@@ -218,6 +271,7 @@ export const generate = (src) => {
     `import { registerEndpoint${endpoints.length > 0 ? ", type EndpointSchema" : ""} } from "hono-kit";`,
     ...routeFiles.map((file, i) => `import * as route${i} from "${importPath(file)}";`),
     ...cronFiles.map((file, i) => `import * as cron${i} from "${importPath(file)}";`),
+    ...jobFiles.map((file, i) => `import * as job${i} from "${importPath(file)}";`),
     "",
     "/** Every endpoint, static paths first. buildApp calls this once, after its middleware */",
     `export const registerRoutes = (${endpoints.length > 0 ? "app" : "_app"}: Parameters<typeof registerEndpoint>[0]) => {`,
@@ -229,6 +283,9 @@ export const generate = (src) => {
     "",
     "/** Every cron in src/crons, named by its file. createWorker({ crons }) on Workers, startCrons(crons) from hono-kit-node on Node */",
     `export const crons = [${crons.map((c) => `\n  { name: "${c.name}", ...${c.module}.cron },`).join("")}${crons.length > 0 ? "\n" : ""}];`,
+    "",
+    "/** Every job in src/jobs. Pass it to the queue's consumer */",
+    `export const jobs = [${jobs.map((j) => `${j.module}.job`).join(", ")}];`,
     "",
     "/** Tells hono-kit the app's deps and bindings, from makeDeps in src/main.ts */",
     'declare module "hono-kit" {',
@@ -273,11 +330,11 @@ export const prepare = ({ watch }) => {
     clearTimeout(timer);
     timer = setTimeout(() => writeRoutes(src), 50);
   };
-  // crons は無い間は見張れないので、src ごと見て routes と crons の変更だけ拾う
-  const watched = [path.join(src, "routes"), path.join(src, "crons")];
+  // crons と jobs は無い間は見張れないので、src ごと見て、この 3 つの変更だけ拾う
+  const watched = ["routes", "crons", "jobs"].map((dir) => path.join(src, dir));
   fs.watch(src, { recursive: true }, (_, file) => {
     if (file && watched.some((dir) => path.join(src, file).startsWith(dir))) again();
   });
   if (fs.existsSync("wrangler.jsonc")) fs.watch("wrangler.jsonc", again);
-  console.log(`watching ${watched.join(" and ")}`);
+  console.log(`watching ${watched.join(", ")}`);
 };

@@ -194,3 +194,63 @@ test("wrangler.jsonc とずれていたら、両方向とも止める", () => {
   assert.match(problems[0], /"\*\/15 \* \* \* \*" \(src\/crons\) is not in triggers\.crons/);
   assert.match(problems[1], /"0 8 \* \* \*" in triggers\.crons has no cron in src\/crons/);
 });
+
+/** src/jobs の下のファイルと、アプリの直下の wrangler.jsonc（null なら置かない） */
+const appWithJobs = (jobs, wrangler = null) => {
+  const src = appWithCrons({}, wrangler);
+  for (const [file, text] of Object.entries(jobs)) {
+    const full = path.join(src, "jobs", file);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, text);
+  }
+  return src;
+};
+
+const jobNamed = (name) => `export const job = defineJob({ name: "${name}", schema, run: async () => {} });\n`;
+
+test("src/jobs の job を並べる。_ とテストは読まない", () => {
+  const { code } = generate(
+    appWithJobs({
+      "notify-signup.ts": jobNamed("notify-signup"),
+      "billing/send.ts": jobNamed("send-invoice"),
+      "_slack.ts": "export const post = 1;\n",
+      "notify-signup.test.ts": "",
+    }),
+  );
+  assert.match(code, /import \* as job0 from "\.\/jobs\/billing\/send";/);
+  assert.match(code, /import \* as job1 from "\.\/jobs\/notify-signup";/);
+  assert.match(code, /export const jobs = \[job0\.job, job1\.job\];/);
+});
+
+test("src/jobs が無ければ jobs は空", () => {
+  assert.match(generate(appWithJobs({})).code, /export const jobs = \[\];/);
+});
+
+test("job の export が無い、name が文字列でない、name が重なるファイルは止める", () => {
+  const { problems } = generate(
+    appWithJobs({
+      "a.ts": "export const other = 1;\n",
+      "b.ts": "const n = 'x';\nexport const job = defineJob({ name: n });\n",
+      "c.ts": jobNamed("same"),
+      "d.ts": jobNamed("same"),
+    }),
+  );
+  assert.equal(problems.length, 3);
+  assert.match(problems[0], /a\.ts: no job export/);
+  assert.match(problems[1], /b\.ts: write the job as defineJob\(\{ name: "<a string>"/);
+  assert.match(problems[2], /d\.ts: the job name "same" is also in .*c\.ts/);
+});
+
+test("job があるのに、consumer が無いか max_retries が足りなければ止める", () => {
+  const job = { "a.ts": jobNamed("a") };
+  const withConsumers = (consumers) => generate(appWithJobs(job, JSON.stringify({ queues: { consumers } }))).problems;
+
+  assert.match(generate(appWithJobs(job, "{}")).problems[0], /queues\.consumers is empty/);
+  assert.match(withConsumers([{ queue: "jobs" }])[0], /has "max_retries": 3 or more/);
+  assert.match(withConsumers([{ queue: "jobs", max_retries: 2 }])[0], /has "max_retries": 3 or more/);
+  assert.equal(withConsumers([{ queue: "other" }, { queue: "jobs", max_retries: 3 }]), undefined);
+});
+
+test("job が無ければ、consumer の max_retries は見ない", () => {
+  assert.ok(generate(appWithJobs({}, '{ "queues": { "consumers": [{ "queue": "other" }] } }')).code);
+});

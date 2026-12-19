@@ -10,6 +10,13 @@ export type CronContext = {
   now: Date;
 };
 
+/** What a job in src/jobs receives next to its body. The queue's consumer passes it in */
+export type JobContext = {
+  deps: RegisteredDeps;
+  /** When the job was sent (not when it ran), so a retry that crosses midnight is still treated as the same date */
+  now: Date;
+};
+
 export type QueueContext<Body> = CronContext & {
   body: Body;
 };

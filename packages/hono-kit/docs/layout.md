@@ -10,6 +10,7 @@ hono-kit fixes only the places below. How the rest of `src/` is split (domains, 
 | `src/db/index.ts`, `src/db/schema.ts` | The database driver, and the tables                                                                      |
 | `src/routes/`                         | The endpoints. The directory is the URL ([resources.md](resources.md))                                   |
 | `src/crons/`                          | The scheduled jobs, one file each ([inbound-outbound.md](inbound-outbound.md))                           |
+| `src/jobs/`                           | The jobs run from a queue, one file each ([inbound-outbound.md](inbound-outbound.md))                    |
 | `src/routes.gen.ts`                   | Written by `hnk prepare`. Never edit it; not committed                                                   |
 
 `src/main.ts` holds only what the app chose: what goes in deps, its own routes (an auth provider's `/api/auth/*`) and its own middleware. `createApp({ makeDeps, clock })` puts `now` and deps on every request and answers failures; `registerRoutes(app)` comes last, since Hono runs what was registered first. The guards (`requireAuth`, `allowAnonymous`), `CurrentUser` and `UserId` come from `hono-kit`, and so do the types of deps and bindings (`hnk prepare` reads them from `makeDeps`).

@@ -2,6 +2,17 @@
 
 What changed in each version of hono-kit, and how to rewrite an app for what breaks. Versions before 0.6.0 are not listed.
 
+## Unreleased
+
+### Added
+
+- Jobs as files: `src/jobs/<name>.ts` exports `job = defineJob({ name, schema, run })`, and `hnk prepare` lists them as `jobs` in `src/routes.gen.ts`, to pass to a queue's consumer. It stops when a file has no `job`, when two jobs have the same `name`, and when `wrangler.jsonc` has no consumer with `max_retries` of 3 or more. hono-kit has no queue of its own; `docs/inbound-outbound.md` shows how to add one on Workers and on Node. An app that already has other files in `src/jobs` must move them, or start their names with `_`
+- `JobContext` (`{ deps, now }`), what a job receives
+
+### Fixed (template)
+
+- On Workers, a cron added while `wrangler dev` runs is listed without a restart. In an existing app, set `"watch_dir": ["src/routes", "src/crons", "src/jobs"]` in `build` of `wrangler.jsonc`
+
 ## 0.19.0
 
 ### Breaking

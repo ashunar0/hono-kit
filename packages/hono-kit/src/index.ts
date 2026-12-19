@@ -58,6 +58,7 @@ export {
   createCron,
   type Cron,
   type CronContext,
+  type JobContext,
   type QueueContext,
   runScheduled,
 } from "./entry.js";
