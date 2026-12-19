@@ -39,6 +39,10 @@ The rules every file keeps. Lint stops most of them; the rest are here.
 - **Module scope**: keep no changing values there (`let`, a `Map`, an array you push to). One Worker (or one Node process) serves concurrent requests, so it would be shared across them (`hnk/no-module-scope-state`). A dummy in tests that collects what was sent takes its array from the test
 - **Optional input**: `undefined` in input, `null` in the DB. Normalize with `?? null` before writing
 - **Tests**: use the real local database (D1, or an in-memory SQLite on Node). HTTP via `request(user, method, path, body, at)` from `test/fixtures.ts`; pass `at` whenever the answer depends on the date. The database is shared by the tests in a file, so a test that reads a list uses its own user (`someone()`), not `alice`. Helpers that several tests share (a book with stock, a shipped order) go in `test/`, next to `fixtures.ts`, not in a resource's folder: other resources may not read it
+  - To start every test from the same rows instead (a test that reads everyone's rows, or a count), add [hono-stack-test](https://github.com/ashunar0/hono-stack/tree/main/packages/test) with `pnpm add -D "github:ashunar0/hono-stack#<tag>&path:/packages/test"`. It puts the rows and the AUTOINCREMENT counters back to how the migrations left them. At the end of `test/apply-migrations.ts`, with `beforeEach` from `vitest`:
+    - Workers: `const testDb = await d1TestDb(env.DB)` (from `@ashunar0/hono-stack-test/d1`), then `beforeEach(() => testDb.reset())`
+    - Node: `const testDb = await sqliteTestDb(makeDeps().db.$client)` (from `@ashunar0/hono-stack-test/sqlite`), then the same `beforeEach`
+    - Rows written in `beforeAll` are gone before the first test: write them in `beforeEach` or in the test. `it.concurrent` cannot be used, and a database with a virtual table (FTS5) is refused
 
 ## Do not
 
