@@ -85,3 +85,18 @@ it("answers JSON from a createHandler API, even to a browser", async () => {
   expect(res.status).toBe(404);
   expect(res.headers.get("Content-Type")).toMatch(/^application\/json/);
 });
+
+it("answers with what the error page returns, at the failure's status", async () => {
+  const app = createApp({
+    makeDeps: (...args: Parameters<typeof makeDeps>) => ({ ...makeDeps(...args), sessionUser: () => Promise.resolve(alice) }),
+  }).use(
+    "*",
+    // c.render(...) in an app: c already has the failure's status
+    errorPage((failure, c) => c.html(`<main>${failure.code}</main>`)),
+  );
+  registerRoutes(app);
+  const res = await app.request("/pages/missing", { headers: html }, env);
+
+  expect(res.status).toBe(404);
+  expect(await res.text()).toBe("<main>NOT_FOUND</main>");
+});

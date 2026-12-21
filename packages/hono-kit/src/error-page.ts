@@ -14,10 +14,17 @@ import type { RouteConfig } from "./route-types.js";
 /** What the page is told about the failure */
 export type ShownFailure = { code: string; status: number; message: string };
 
-/** A page, or somewhere to send people instead (`{ redirect: "/login" }`, a path of this app) */
-export type ErrorPageResult = Rendered | { redirect: string };
+/**
+ * A page, somewhere to send people instead (`{ redirect: "/login" }`, a path of this app),
+ * or a Response: `c.render(<NotFound />, { title })` draws the page inside the app's layout
+ */
+export type ErrorPageResult = Rendered | { redirect: string } | Response;
 
-type Render = (failure: ShownFailure) => ErrorPageResult;
+/** c already carries the failure's status, so `c.render(...)` answers with it */
+type Render = (
+  failure: ShownFailure,
+  c: Context,
+) => ErrorPageResult | Promise<ErrorPageResult>;
 
 // Kept per request rather than in c's variables, so they do not show up in the app's Env
 const renders = new WeakMap<Request, Render>();
@@ -61,7 +68,9 @@ export const errorPageFor = async (
   if (render === undefined || formats.get(c.req.raw) !== "text/html")
     return undefined;
 
-  const result = await render(failure);
+  c.status(failure.status as ContentfulStatusCode);
+  const result = await render(failure, c);
+  if (result instanceof Response) return result;
   if (typeof result === "object" && "redirect" in result)
     return c.redirect(allowedLocation(result.redirect, []), 303);
   return c.html(result, failure.status as ContentfulStatusCode);

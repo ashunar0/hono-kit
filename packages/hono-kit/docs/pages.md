@@ -18,7 +18,7 @@ export const GET = createHandler(
 
 - `auth` is required on a page too: `requireAuth` for a page only the signed-in may open (the handler need not check for `null`), `allowAnonymous` for one anyone may open
 - The handler returns a `Response` and nothing else; a `Result` is a type error. A failure the page answers itself (no such event) is a `Response` too: `c.notFound()` shows the 404 page
-- A failure before the handler (a guard's 401, a failed input) or an unexpected error is shown on the app's error page, whatever the request accepts. Register the page once in `src/main.ts`, before `registerRoutes(app)`: `app.use("*", errorPage((failure) => failure.status === 401 ? { redirect: "/login" } : <ErrorPage {...failure} />))`. `failure` is `{ code, status, message }`. Without it, the failure is sent as JSON
+- A failure before the handler (a guard's 401, a failed input) or an unexpected error is shown on the app's error page, whatever the request accepts. Register the page once in `src/main.ts`, before `registerRoutes(app)`: `app.use("*", errorPage((failure) => failure.status === 401 ? { redirect: "/login" } : <ErrorPage {...failure} />))`. `failure` is `{ code, status, message }`. The function also receives `c`, with the failure's status already set: return `c.render(<ErrorPage {...failure} />, { title })` to draw the page inside the app's layout (the layouts registered by `routes.gen.ts` have run by then for a page). Without `errorPage`, the failure is sent as JSON
 - To send people elsewhere or to send a file, return `c.redirect(...)` or `c.body(...)`
 
 ## Layouts
