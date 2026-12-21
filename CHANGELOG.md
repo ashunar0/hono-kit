@@ -13,6 +13,8 @@ What changed in each version of hono-kit, and how to rewrite an app for what bre
 - Pages under `src/pages/`: `hnk prepare` registers the `GET` / `POST` / ... of each `index.tsx` with the same rules as `src/routes/`, each `layout.tsx` (its `Layout`, outer ones first) with `jsxRenderer`, and the `handler` of `src/pages/_not-found.tsx` as the 404 page (after setting the status to 404). A URL under the top directories of `src/routes/` still gets the JSON 404. A page and an endpoint at the same URL stop `hnk prepare`. Pages are not in `AppType`
 - `src/pages.gen.ts`, written by `hnk prepare` when there is `src/pages/`: `href("/groups/:slug", { slug })` builds a page's URL, and a URL with no page or a missing param is a type error. It imports nothing from the server, so the browser may import it
 - `RegisteredEnv` is exported, to type `c` in a layout or in `_not-found.tsx`
+- `optionalAuth`, a guard that lets everyone through and sets `currentUser` to the signed-in `CurrentUser` or `null`, for a page or an endpoint that shows the signed-in a little more. It replaces the guard the app wrote itself with `getCurrentUser(c)`. `allowAnonymous` stays for what never looks at `currentUser`
+- Before the 404 page of `src/pages/_not-found.tsx`, `routes.gen.ts` sets `currentUser` as `optionalAuth` does (`null` in an app whose deps have no `sessionUser`), so a layout reads who is signed in from `c.var.currentUser` on the 404 page too
 - The function given to `errorPage` receives `c` too, with the failure's status already set, and may return a `Response`: `c.render(<ErrorPage />, { title })` draws the error page inside the app's layout
 
 ### Changed

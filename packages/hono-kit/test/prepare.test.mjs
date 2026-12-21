@@ -322,7 +322,11 @@ test("_not-found.tsx があれば、src/routes の一番上の段の下は JSON�
   );
   assert.match(code, /const apiPrefixes: string\[\] = \["\/api", "\/webhooks"\];/);
   assert.match(code, /c\.status\(404\);\n    return notFound\.handler\(c\);/);
-  assert.match(code, /import \{ NotFound, registerEndpoint/);
+  assert.match(code, /import \{ NotFound, registerEndpoint, setCurrentUserForNotFound/);
+  // ページの guard が動かないので、JSON の 404 のあと、handler の前で currentUser を設定する（レイアウトが読む）
+  const json = code.indexOf("return c.json(");
+  const set = code.indexOf("await setCurrentUserForNotFound(c);");
+  assert.ok(json < set && set < code.indexOf("return notFound.handler(c);"));
 });
 
 test("handler を export しない _not-found.tsx は止める", () => {

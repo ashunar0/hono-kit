@@ -11,6 +11,7 @@ import {
   guard,
   NotFound,
   ok,
+  optionalAuth,
   registerEndpoint,
   requireAuth,
   type CurrentUser,
@@ -77,6 +78,14 @@ export const page = createHandler({ auth: allowAnonymous, param: z.object({ id: 
   return c.render(<p>{param.id}</p>);
 });
 registerEndpoint(app, "GET", "/pages/:id", page);
+
+// optionalAuth: 誰でも通すが、ログイン中なら currentUser に入る。null を見ずに id は読めない
+createHandler({ auth: optionalAuth }, async (c) => {
+  c.var.currentUser satisfies CurrentUser | null;
+  // @ts-expect-error 未ログインなら null
+  c.var.currentUser.id;
+  return c.render(<p>{c.var.currentUser?.id ?? "guest"}</p>);
+});
 
 // @ts-expect-error path の :slug が param に無い
 registerEndpoint(app, "GET", "/pages/:slug", page);

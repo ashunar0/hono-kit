@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { buildApp, makeDeps } from "#/main";
 import { alice, appAs } from "./fixtures";
 import { env } from "./bindings";
 
@@ -23,8 +24,33 @@ it("gives the page its input and the signed-in user", async () => {
   expect(await res.text()).toContain("<h1>bob seen by alice</h1>");
 });
 
-it("answers a URL no page has with the 404 page, in the layout", async () => {
+it("gives an optionalAuth page the signed-in user, or null when signed out", async () => {
+  expect(await (await get("/welcome")).text()).toContain("<h1>Welcome, alice</h1>");
+  expect(await (await appAs(null).request("/welcome", {}, env)).text()).toContain("<h1>Welcome, guest</h1>");
+});
+
+it("answers a URL no page has with the 404 page, in the layout, with the signed-in user", async () => {
   const res = await get("/nowhere");
+
+  expect(res.status).toBe(404);
+  expect(await res.text()).toBe(
+    "<!DOCTYPE html><html><body><h1>Page not found</h1><p>Signed in as alice</p></body></html>",
+  );
+});
+
+it("sets currentUser to null on the 404 page when signed out", async () => {
+  const res = await appAs(null).request("/nowhere", {}, env);
+
+  expect(res.status).toBe(404);
+  expect(await res.text()).toBe("<!DOCTYPE html><html><body><h1>Page not found</h1></body></html>");
+});
+
+it("answers the 404 page in an app whose deps have no sessionUser", async () => {
+  const app = buildApp(
+    (...args: Parameters<typeof makeDeps>) =>
+      ({ ...makeDeps(...args), sessionUser: undefined }) as unknown as ReturnType<typeof makeDeps>,
+  );
+  const res = await app.request("/nowhere", {}, env);
 
   expect(res.status).toBe(404);
   expect(await res.text()).toBe("<!DOCTYPE html><html><body><h1>Page not found</h1></body></html>");

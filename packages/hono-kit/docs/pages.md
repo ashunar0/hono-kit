@@ -16,7 +16,7 @@ export const GET = createHandler(
 );
 ```
 
-- `auth` is required on a page too: `requireAuth` for a page only the signed-in may open (the handler need not check for `null`), `allowAnonymous` for one anyone may open
+- `auth` is required on a page too: `requireAuth` for a page only the signed-in may open (the handler need not check for `null`), `optionalAuth` for one anyone may open that shows the signed-in a little more (`c.var.currentUser` is `CurrentUser | null`), `allowAnonymous` for one anyone may open that never looks at `currentUser`. When the layout shows who is signed in, its pages take `requireAuth` or `optionalAuth`: under `allowAnonymous`, `currentUser` is `null`
 - The handler returns a `Response` and nothing else; a `Result` is a type error. A failure the page answers itself (no such event) is a `Response` too: `c.notFound()` shows the 404 page
 - A failure before the handler (a guard's 401, a failed input) or an unexpected error is shown on the app's error page, whatever the request accepts. Register the page once in `src/main.ts`, before `registerRoutes(app)`: `app.use("*", errorPage((failure) => failure.status === 401 ? { redirect: "/login" } : <ErrorPage {...failure} />))`. `failure` is `{ code, status, message }`. The function also receives `c`, with the failure's status already set: return `c.render(<ErrorPage {...failure} />, { title })` to draw the page inside the app's layout (the layouts registered by `routes.gen.ts` have run by then for a page). Without `errorPage`, the failure is sent as JSON
 - To send people elsewhere or to send a file, return `c.redirect(...)` or `c.body(...)`
@@ -27,11 +27,13 @@ export const GET = createHandler(
 
 - Hono's `jsxRenderer` writes `<!DOCTYPE html>`: do not write it in a layout
 - A nested layout (`src/pages/manage/layout.tsx`) receives the outer one as `Layout` and draws itself inside it: `({ children, Layout }) => <Layout><nav />{children}</Layout>`
-- A layout reads what it needs itself (who is signed in), with `c` as its second argument (`Context<RegisteredEnv>`). A page passes only what is its own (the title) as the second argument of `c.render`. Type that argument once with `declare module "hono" { interface ContextRenderer { ... } }`
+- A layout reads what it needs itself, with `c` as its second argument (`Context<RegisteredEnv>`). Who is signed in is `c.var.currentUser`, which the page's guard set: the layout does not read the session again. A page passes only what is its own (the title) as the second argument of `c.render`. Type that argument once with `declare module "hono" { interface ContextRenderer { ... } }`
 
 ## The 404 page
 
 `src/pages/_not-found.tsx` (directly under `src/pages/`) exports `handler`, which draws the page for a URL no page has, as a page does: `export const handler = (c: Context<RegisteredEnv>) => c.render(<NotFound />, { title: "Not found" })`. `hnk prepare` registers it with `app.notFound` and sets the status to 404 before it runs. It is `handler`, not `GET`: it answers every method.
+
+No page's guard runs for such a URL, so `routes.gen.ts` sets `currentUser` before `handler` as `optionalAuth` does, and the layout reads it as on any page. In an app whose deps have no `sessionUser` (no sign-in), it is `null`. To read it in `handler` too, type `c` as `Context<RegisteredEnv & { Variables: { currentUser: CurrentUser | null } }>`.
 
 A URL under the top directories of `src/routes/` (`/api` when the endpoints are in `src/routes/api/`) still gets the JSON 404, so a client of the API never gets a page.
 

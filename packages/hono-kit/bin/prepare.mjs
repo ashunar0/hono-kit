@@ -9,6 +9,8 @@
  *   - layout.tsx: export された Layout を、浅い順に app.use(そのディレクトリ/*, jsxRenderer(Layout)) で登録する
  *   - _not-found.tsx（直下だけ）: export された handler（c.render まで書く）を、どこにも当たらない URL のページにする。
  *     ステータスの 404 は生成側が書く。src/routes の一番上の段（/api など）の下は、今までどおり JSON の 404
+ *     ページの guard が動かないので、その前に optionalAuth と同じく currentUser を設定する（レイアウトが読む）。
+ *     deps に sessionUser のないアプリでは null
  *   - src/pages.gen.ts: ページの URL の型（Pages）と href。ブラウザからも読むので、サーバーのものは import しない
  * - AppType: src/routes の全 endpoint の入力と応答（ページは入らない）。hc に渡す。チェーンせず、1 本ずつ & で並べる
  * - Register: src/main.ts の makeDeps を hono-kit に教える（deps と bindings の型はそこから）。アプリは書かない
@@ -389,7 +391,7 @@ export const generate = (src) => {
     'import type { Hono } from "hono";',
     ...(layouts.length > 0 ? ['import { jsxRenderer } from "hono/jsx-renderer";'] : []),
     'import type { makeDeps } from "./main";',
-    `import { ${notFound ? "NotFound, " : ""}registerEndpoint${schemas.length > 0 ? ", type EndpointSchema" : ""} } from "hono-kit";`,
+    `import { ${notFound ? "NotFound, " : ""}registerEndpoint${notFound ? ", setCurrentUserForNotFound" : ""}${schemas.length > 0 ? ", type EndpointSchema" : ""} } from "hono-kit";`,
     ...routes.files.map((file, i) => `import * as route${i} from "${importPath(file)}";`),
     ...pages.files.map((file, i) => `import * as page${i} from "${importPath(file)}";`),
     ...layouts.map((l) => `import * as ${l.module} from "${importPath(l.file)}";`),
@@ -412,9 +414,11 @@ export const generate = (src) => {
     ...layouts.map((l) => `  app.use("${l.pattern}", jsxRenderer(${l.module}.Layout));`),
     ...(notFound
       ? [
-          "  app.notFound((c) => {",
+          "  app.notFound(async (c) => {",
           "    if (apiPrefixes.some((p) => c.req.path === p || c.req.path.startsWith(`${p}/`)))",
           "      return c.json({ error: { code: NotFound.code, message: NotFound.message } }, 404);",
+          "    // No page's guard ran: set currentUser as optionalAuth does, for the layout",
+          "    await setCurrentUserForNotFound(c);",
           "    c.status(404);",
           "    return notFound.handler(c);",
           "  });",

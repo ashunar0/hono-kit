@@ -54,7 +54,7 @@ type MaybePromise<T> = T | Promise<T>;
 
 /** What createHandler takes. The method and path are not written: they come from the file */
 export type HandlerOptions = {
-  /** Who may call it: a guard (requireAuth, allowAnonymous, ...). It runs first and sets currentUser */
+  /** Who may call it: a guard (requireAuth, optionalAuth, allowAnonymous, ...). It runs first and sets currentUser */
   auth: H;
   /** Other middleware, run after auth. The failures of a guard() among them are declared automatically */
   middleware?: readonly H[];

@@ -14,7 +14,7 @@ hono-kit fixes only the places below. How the rest of `src/` is split (domains, 
 | `src/jobs/`                           | The jobs run from a queue, one file each ([inbound-outbound.md](inbound-outbound.md))                    |
 | `src/routes.gen.ts`, `src/pages.gen.ts` | Written by `hnk prepare`. Never edit them; not committed                                               |
 
-`src/main.ts` holds only what the app chose: what goes in deps, its own routes (an auth provider's `/api/auth/*`) and its own middleware. `createApp({ makeDeps, clock })` puts `now` and deps on every request and answers failures; `registerRoutes(app)` comes last, since Hono runs what was registered first. A page the app opens only while developing (a mock) stays out of `src/pages/` and is registered by hand in `src/main.ts`. The guards (`requireAuth`, `allowAnonymous`), `CurrentUser` and `UserId` come from `hono-kit`, and so do the types of deps and bindings (`hnk prepare` reads them from `makeDeps`).
+`src/main.ts` holds only what the app chose: what goes in deps, its own routes (an auth provider's `/api/auth/*`) and its own middleware. `createApp({ makeDeps, clock })` puts `now` and deps on every request and answers failures; `registerRoutes(app)` comes last, since Hono runs what was registered first. A page the app opens only while developing (a mock) stays out of `src/pages/` and is registered by hand in `src/main.ts`. The guards (`requireAuth`, `optionalAuth`, `allowAnonymous`), `CurrentUser` and `UserId` come from `hono-kit`, and so do the types of deps and bindings (`hnk prepare` reads them from `makeDeps`).
 
 ## Imports
 

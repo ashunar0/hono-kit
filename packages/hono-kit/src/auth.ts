@@ -1,3 +1,4 @@
+import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { guard } from "./endpoint.js";
 import { fail } from "./failure.js";
@@ -5,7 +6,7 @@ import { Unauthorized } from "./failures.js";
 import type { DepsVariables, RegisteredDeps } from "./register.js";
 
 /**
- * Who may call an endpoint: `requireAuth` and `allowAnonymous`, and who is signed in (`CurrentUser`).
+ * Who may call an endpoint: `requireAuth`, `optionalAuth` and `allowAnonymous`, and who is signed in (`CurrentUser`).
  * The app writes only how its auth provider reads the session: `sessionUser(headers)` in makeDeps,
  * which returns the signed-in user (`{ id, ... }`, what the provider gives) or null.
  * Guards the app adds (`requireRole("admin")`) read the user with getCurrentUser, as requireAuth does
@@ -82,6 +83,28 @@ export const requireAuth = guard(
     },
   ),
 );
+
+/**
+ * Lets everyone through and sets who is signed in: `auth: optionalAuth`. currentUser is the CurrentUser, or null when signed out.
+ * For a page anyone may see that shows a little more to a signed-in user (and for its layout, which reads c.var.currentUser).
+ * An endpoint that never looks at currentUser takes allowAnonymous instead, so the session is not read for nothing
+ */
+export const optionalAuth = createMiddleware<{
+  Variables: { currentUser: CurrentUser | null } & DepsVariables;
+}>(async (c, next) => {
+  c.set("currentUser", await getCurrentUser(c));
+  await next();
+});
+
+/**
+ * For routes.gen.ts: sets currentUser before the 404 page, as optionalAuth does for a page, so its layout reads who is signed in.
+ * An app whose deps have no sessionUser (no sign-in) gets null instead of the error getCurrentUser throws
+ */
+export const setCurrentUserForNotFound = async (c: Context): Promise<void> => {
+  const deps = (c.var as Partial<DepsVariables>).deps as ReadsSession | undefined;
+  if (deps?.sessionUser === undefined) c.set("currentUser", null);
+  else await optionalAuth(c, () => Promise.resolve());
+};
 
 /**
  * Says explicitly that no auth is required: `auth: allowAnonymous`. Lets everyone through, and currentUser is null.

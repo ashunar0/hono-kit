@@ -3,7 +3,7 @@
  * - handler.ts: one handler for an API or a page (createHandler). The successor of createEndpoint
  * - endpoint.ts + router.ts: endpoint declarations and handlers (createEndpoint, registerEndpoint, reply, guard, provideDeps)
  * - failure.ts: failures returned over HTTP (httpError, fail, onError)
- * - auth.ts: who may call (requireAuth, allowAnonymous) and who is signed in (CurrentUser, UserId)
+ * - auth.ts: who may call (requireAuth, optionalAuth, allowAnonymous) and who is signed in (CurrentUser, UserId)
  * - entry.ts: what non-HTTP entry points receive (cron, queue), whatever runs them
  * - worker.ts: the Cloudflare Workers entry point (createWorker). Imported from "hono-kit/worker", not from here,
  *   so the rest of hono-kit knows nothing of Workers
@@ -34,7 +34,9 @@ export {
 export {
   allowAnonymous,
   getCurrentUser,
+  optionalAuth,
   requireAuth,
+  setCurrentUserForNotFound,
   userId,
   type CurrentUser,
   type SessionUser,

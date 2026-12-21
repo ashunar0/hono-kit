@@ -24,7 +24,7 @@ export const GET = createHandler(
 
 `createHandler(options, handler)` takes two arguments, not curried, so the declaration stays in the file. The options:
 
-- `auth` (required): who may call it, a guard (`requireAuth`, `allowAnonymous`, or the app's own). It runs first and sets `c.var.currentUser`
+- `auth` (required): who may call it, a guard (`requireAuth`, `optionalAuth`, `allowAnonymous`, or the app's own). It runs first and sets `c.var.currentUser`
 - `middleware`: other middleware, run after `auth`, in order. The failures of a `guard(...)` among them are declared automatically. Middleware for the whole app (logs, CORS) goes in `src/main.ts` with `app.use`
 - `param` / `query` / `header` / `cookie` / `json`: the input, validated before the handler. The handler receives it as its second argument (`{ param }`); a failed one is `VALIDATION_ERROR` (400), and `json` needs `Content-Type: application/json`
 - `response`: the success, sent as 200 JSON. It makes the handler an API: the handler returns a `Result` and nothing else (the type stops a `Response`)
