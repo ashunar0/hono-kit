@@ -1,6 +1,7 @@
 /**
  * The app's one error page. `app.use("*", errorPage((failure) => ...))` in src/main.ts, before registerRoutes(app).
- * It is shown only when the client asked for HTML and the endpoint returns HTML; everyone else still gets the JSON failure.
+ * It is shown for a page (a createHandler handler with no response), and for an endpoint that returns HTML when the client
+ * asked for HTML; everyone else still gets the JSON failure.
  * Both ways a failure leaves are covered: reply.failure in the handler, and what is thrown before it (401, 400, 406) or by mistake (500)
  */
 import type { Context, MiddlewareHandler } from "hono";
@@ -41,6 +42,15 @@ export const rememberFormat =
     if (format !== undefined) formats.set(c.req.raw, format);
     await next();
   };
+
+/**
+ * Marks the request as one for a page (a createHandler handler with no response), before auth runs:
+ * its failures are shown on the error page whatever the request accepts
+ */
+export const rememberPage: MiddlewareHandler = async (c, next) => {
+  formats.set(c.req.raw, "text/html");
+  await next();
+};
 
 /** The error page for this failure, or undefined when JSON should be sent (no page, or not an HTML request) */
 export const errorPageFor = async (

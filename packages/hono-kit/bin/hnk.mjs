@@ -4,7 +4,7 @@
  *   hnk init <dir> [--template workers|node]
  *                               アプリの土台を <dir> に出す（templates/<名前> をコピーするだけ）。
  *                               --template が無ければその場で選ばせる。端末でなければ選べないので止まる
- *   hnk prepare [--watch]       src/routes から src/routes.gen.ts（登録・AppType）を書く（bin/prepare.mjs）
+ *   hnk prepare [--watch]       src/routes と src/pages から src/routes.gen.ts（登録・AppType）と src/pages.gen.ts（href）を書く（bin/prepare.mjs）
  *
  * リソース（src/routes/<名詞>/）や業務の置き場所は生成しない。どう分けるかはアプリが決める。
  * テンプレートは型検査された実物（scripts/e2e-template.mjs が init → check を通す）

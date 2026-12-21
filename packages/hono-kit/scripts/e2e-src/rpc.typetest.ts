@@ -92,3 +92,38 @@ export async function greetings() {
     body.name satisfies string;
   }
 }
+
+// createHandler の API も hc の型に出る。失敗の code とステータスの組まで
+export async function tickets() {
+  const res = await client.tickets[":id"].$post({ param: { id: "x" }, json: { count: 1 } });
+
+  if (res.status === 200) {
+    const body = await res.json();
+    body.holder satisfies string;
+    // @ts-expect-error response に無いキーは出ない
+    void body.secret;
+  }
+  if (res.status === 409) {
+    const body = await res.json();
+    body.error.code satisfies "SOLD_OUT";
+    body.error.details.left satisfies number;
+  }
+  if (res.status === 422) {
+    const body = await res.json();
+    body.error.code satisfies "NOT_OPEN";
+  }
+  if (res.status === 400) {
+    const body = await res.json();
+    body.error.code satisfies "VALIDATION_ERROR";
+  }
+  if (res.status === 401) {
+    const body = await res.json();
+    body.error.code satisfies "UNAUTHORIZED";
+  }
+  // @ts-expect-error 404 は宣言していない
+  if (res.status === 404) return;
+}
+
+// ページは AppType に入らない
+// @ts-expect-error /members はページ
+void client.members;

@@ -129,6 +129,7 @@ export const openapiDocument = (
     if (!route) continue;
 
     const path = openapiPath(registered.path);
+    // One of the parts of an endpoint carries its declaration; the others (auth, ...) are skipped above
     // The method of the registration, since createEndpoint declarations do not carry one
     (paths[path] ??= {})[registered.method.toLowerCase()] = operationOf(
       route,

@@ -174,7 +174,7 @@ export const errorResponses = <const T extends readonly AnyFailure[]>(
   ) as unknown as ErrorResponses<ToHttpError<T[number]>>;
 };
 
-type ErrorResponses<E extends HttpError> = {
+export type ErrorResponses<E extends HttpError> = {
   [S in E["status"]]: {
     description: string;
     schema: ReturnType<typeof errorSchema<Extract<E, { status: S }>>>;
@@ -221,7 +221,7 @@ export const guard = <
   middleware: M,
 ): Guard<M, F> => Object.assign(middleware, { [GUARD_ERRORS]: failures });
 
-type GuardErrorsOf<M> = M extends readonly unknown[]
+export type GuardErrorsOf<M> = M extends readonly unknown[]
   ? GuardErrorsOf<M[number]>
   : M extends { readonly [GUARD_ERRORS]: infer E extends readonly AnyFailure[] }
     ? ToHttpError<E[number]>
@@ -309,7 +309,7 @@ type WithAutoErrors<R extends RouteConfig> = Omit<R, "responses"> & {
  * Failures a guard may return (Unauthorized for requireAuth) and ValidationError when there is input
  * need not be written in responses. Write only the failures the handler returns
  */
-const createRoute = <const R extends RouteConfig>(config: R) => {
+export const createRoute = <const R extends RouteConfig>(config: R) => {
   const middleware = [config.auth, config.middleware ?? []].flat() as {
     [GUARD_ERRORS]?: readonly AnyFailure[];
   }[];
@@ -504,7 +504,7 @@ const successSchema = (entry: unknown): AnySchema | undefined => {
  * schema does not have (a password hash on a row passed as it is) is left out. The type sees neither a key too many
  * nor a value that only claims its type (`as`), so a body that does not match is a bug in this app: 500
  */
-const checkSuccess = async (schema: AnySchema, body: unknown, c: Context) => {
+export const checkSuccess = async (schema: AnySchema, body: unknown, c: Context) => {
   const checked = await schema["~standard"].validate(body);
   if (checked.issues) {
     const first = checked.issues[0];
@@ -517,7 +517,7 @@ const checkSuccess = async (schema: AnySchema, body: unknown, c: Context) => {
 };
 
 /** Finds the failure for that code in the declaration, which knows its status and message */
-const findDeclaredFailure = (route: RouteConfig, code: string, c: Context) => {
+export const findDeclaredFailure = (route: RouteConfig, code: string, c: Context) => {
   for (const [status, response] of Object.entries(route.responses)) {
     const declared = (response as Partial<ErrorResponse>)[
       DECLARED_ERRORS

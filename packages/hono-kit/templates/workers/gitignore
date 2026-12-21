@@ -2,3 +2,4 @@ node_modules/
 .wrangler/
 *.db
 src/routes.gen.ts
+src/pages.gen.ts

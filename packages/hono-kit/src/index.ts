@@ -1,5 +1,6 @@
 /**
  * Entry point of hono-kit. The contents live in one file per role.
+ * - handler.ts: one handler for an API or a page (createHandler). The successor of createEndpoint
  * - endpoint.ts + router.ts: endpoint declarations and handlers (createEndpoint, registerEndpoint, reply, guard, provideDeps)
  * - failure.ts: failures returned over HTTP (httpError, fail, onError)
  * - auth.ts: who may call (requireAuth, allowAnonymous) and who is signed in (CurrentUser, UserId)
@@ -19,7 +20,17 @@ export type {
   ClockVariables,
   DepsVariables,
   Register,
+  RegisteredEnv,
 } from "./register.js";
+export {
+  createHandler,
+  type CreatedHandler,
+  type HandlerContext,
+  type HandlerDeclaration,
+  type HandlerInput,
+  type HandlerOptions,
+  type HandlerReturn,
+} from "./handler.js";
 export {
   allowAnonymous,
   getCurrentUser,

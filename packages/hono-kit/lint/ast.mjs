@@ -2,6 +2,10 @@
 export const isHttpEntry = (file) =>
   /[/\\]src[/\\]routes[/\\](?:.+[/\\])?index\.tsx?$/.test(file);
 
+/** ページの入口か（src/pages/ の index.tsx）。createHandler で handler を書く場所 */
+export const isPageEntry = (file) =>
+  /[/\\]src[/\\]pages[/\\](?:.+[/\\])?index\.tsx?$/.test(file);
+
 /** `as const` や `satisfies` を剥がす */
 export const unwrap = (node) => {
   let cur = node;
@@ -40,9 +44,10 @@ export const walkOwnScope = (node, visit) => {
 /**
  * ファイルの中で createEndpoint が束縛されている名前（alias 含む）を集める。
  * `import { createEndpoint as ep } from "hono-kit"` でも ep を同じものとして見るため。
- * Program で先に集めるので、import 文がファイルのどこにあっても同じに見る
+ * Program で先に集めるので、import 文がファイルのどこにあっても同じに見る。
+ * imported を渡せば、その名前（createHandler など）も集める
  */
-export const createEndpointNamesOf = () => {
+export const createEndpointNamesOf = (imported = ["createEndpoint"]) => {
   const names = new Set();
   return {
     names,
@@ -56,7 +61,7 @@ export const createEndpointNamesOf = () => {
         for (const s of statement.specifiers ?? []) {
           if (
             s.type === "ImportSpecifier" &&
-            (s.imported?.name ?? s.imported?.value) === "createEndpoint"
+            imported.includes(s.imported?.name ?? s.imported?.value)
           )
             names.add(s.local.name);
         }

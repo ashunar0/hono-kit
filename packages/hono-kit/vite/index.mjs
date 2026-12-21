@@ -1,6 +1,6 @@
 /**
  * Vite で起動するアプリ用のプラグイン。アプリの vite.config.ts で `plugins: [honoKit()]` として読み込む。
- * dev と build の前に src/routes.gen.ts を書き、dev のあいだは src/routes・src/crons・src/jobs・wrangler.jsonc が変われば書き直す（hnk prepare --watch の代わり）。
+ * dev と build の前に src/routes.gen.ts（src/pages があれば src/pages.gen.ts も）を書き、dev のあいだは src/routes・src/pages・src/crons・src/jobs・wrangler.jsonc が変われば書き直す（hnk prepare --watch の代わり）。
  * Vite を通さずに起動するアプリ（wrangler dev、bun --hot、tsx）は CLI の hnk prepare を使う
  */
 import path from "node:path";
@@ -14,7 +14,7 @@ export const honoKit = () => {
     name: "hono-kit",
     configResolved(config) {
       src = path.join(config.root, "src");
-      watched = ["routes", "crons", "jobs"].map((dir) => path.join(src, dir) + path.sep);
+      watched = ["routes", "pages", "crons", "jobs"].map((dir) => path.join(src, dir) + path.sep);
       watched.wrangler = path.join(config.root, "wrangler.jsonc");
       command = config.command;
     },

@@ -2,47 +2,43 @@
 
 A resource is a directory under `src/routes/`.
 
-The generator writes no resource. Create the directory the URL says, by hand: `src/routes/invoices/index.ts` is `/invoices`, `src/routes/invoices/[id]/index.ts` is `/invoices/:id`, a child resource nests (`src/routes/customers/[customerId]/invoices/index.ts`). A directory in parentheses only groups files for reading and is left out of the URL: `src/routes/(signed-in)/invoices/index.ts` is `/invoices`. It means nothing else; each endpoint still declares its own auth. `[...path]` (catch-all) takes the rest of the path, one segment or more, slashes included: `src/routes/files/[...path]/index.ts` is `/files/:path{.+}`, and `request.param` reads it as `path` (`a/b/c.png`). It must be the last segment, and it is tried after the static and `[id]` directories beside it. Two directories that end up at the same URL stop `hnk prepare`, including when they only differ in a param's name (`[id]` vs `[itemId]`, `[...path]` vs `[...rest]`). Each method is one export, `GET` / `POST` / `PUT` / `PATCH` / `DELETE`. A file with JSX is `index.tsx` instead; one directory has one of them. `pnpm hnk prepare` registers them in `src/routes.gen.ts`; never edit that file or register routes by hand. It is not committed (it is in `.gitignore`): `pnpm install`, `pnpm check` (its first step), and `wrangler dev` / `wrangler deploy` (the `build` in `wrangler.jsonc`; dev writes it again when a directory in its `watch_dir` changes) write it. Started through Vite, add `honoKit()` from `hono-kit/vite` to `plugins` and it does the same for `vite dev` and `vite build`. Otherwise keep `hnk prepare --watch` running. `request.param` lists every `:param` of the whole path, the parent's too (`{ customerId, id }`): the generated file is underlined when one is missing. One endpoint looks like this:
+The generator writes no resource. Create the directory the URL says, by hand: `src/routes/invoices/index.ts` is `/invoices`, `src/routes/invoices/[id]/index.ts` is `/invoices/:id`, a child resource nests (`src/routes/customers/[customerId]/invoices/index.ts`). A directory in parentheses only groups files for reading and is left out of the URL: `src/routes/(signed-in)/invoices/index.ts` is `/invoices`. It means nothing else; each endpoint still declares its own auth. `[...path]` (catch-all) takes the rest of the path, one segment or more, slashes included: `src/routes/files/[...path]/index.ts` is `/files/:path{.+}`, and `param` reads it as `path` (`a/b/c.png`). It must be the last segment, and it is tried after the static and `[id]` directories beside it. Two directories that end up at the same URL stop `hnk prepare` (a page in `src/pages/` too), including when they only differ in a param's name (`[id]` vs `[itemId]`, `[...path]` vs `[...rest]`). Each method is one export, `GET` / `POST` / `PUT` / `PATCH` / `DELETE`. A file with JSX is `index.tsx` instead; one directory has one of them. `pnpm hnk prepare` registers them in `src/routes.gen.ts`; never edit that file or register routes by hand. It is not committed (it is in `.gitignore`): `pnpm install`, `pnpm check` (its first step), and `wrangler dev` / `wrangler deploy` (the `build` in `wrangler.jsonc`; dev writes it again when a directory in its `watch_dir` changes) write it. Started through Vite, add `honoKit()` from `hono-kit/vite` to `plugins` and it does the same for `vite dev` and `vite build`. Otherwise keep `hnk prepare --watch` running. `param` lists every `:param` of the whole path, the parent's too (`{ customerId, id }`): the generated file is underlined when one is missing. One endpoint looks like this:
 
 ```ts
 // src/routes/invoices/[id]/index.ts
-export const GET = createEndpoint(
+export const GET = createHandler(
   {
     auth: requireAuth,
-    request: { param: z.object({ id: z.string() }) },
-    responses: { 200: invoiceResponseSchema, ...errorResponses(NotFound) },
+    param: z.object({ id: z.string() }),
+    response: invoiceResponseSchema,
+    failures: [NotFound],
   },
-  async (c, reply) => {
-    const { db } = c.var.deps;
-    const { id } = c.req.valid("param");
+  async (c, { param }) => {
+    const result = await findInvoice(c.var.deps.db, param.id);
+    if (!result.ok) return result;
 
-    const [invoice] = await db
-      .select()
-      .from(invoicesTable)
-      .where(eq(invoicesTable.id, id))
-      .limit(1);
-    if (invoice === undefined) return reply.failure(NotFound.code);
-
-    return reply.success(invoiceResponse(invoice));
+    return ok(invoiceResponse(result.value));
   },
 );
 ```
 
-To send the same data as HTML (or Markdown) to whoever asks for it, list the formats under 200 instead of one schema, in `index.tsx`. Put `application/json` first: it is sent when the client accepts anything (`hc`, `fetch`, `curl`). The handler does not change; which one is sent is chosen from `Accept`, a client that accepts none gets 406 before the handler runs, and the response carries `Vary: Accept`. Annotate each renderer's parameter; it must take what the JSON schema returns:
+`createHandler(options, handler)` takes two arguments, not curried, so the declaration stays in the file. The options:
 
-```tsx
-200: {
-  "application/json": invoiceResponseSchema,
-  "text/html": (invoice: InvoiceResponse) => <InvoicePage invoice={invoice} />,
-  "text/markdown": (invoice: InvoiceResponse) => `# Invoice ${invoice.id}`,
-},
-```
+- `auth` (required): who may call it, a guard (`requireAuth`, `allowAnonymous`, or the app's own). It runs first and sets `c.var.currentUser`
+- `middleware`: other middleware, run after `auth`, in order. The failures of a `guard(...)` among them are declared automatically. Middleware for the whole app (logs, CORS) goes in `src/main.ts` with `app.use`
+- `param` / `query` / `header` / `cookie` / `json`: the input, validated before the handler. The handler receives it as its second argument (`{ param }`); a failed one is `VALIDATION_ERROR` (400), and `json` needs `Content-Type: application/json`
+- `response`: the success, sent as 200 JSON. It makes the handler an API: the handler returns a `Result` and nothing else (the type stops a `Response`)
+- `failures`: the failures the handler may return in `err`, besides those of the guards (`Unauthorized` for `requireAuth`). Only with `response`
 
-A page that fails shows JSON (`{ error }`) unless the app has an error page. Register one in `src/main.ts`, before `registerRoutes(app)`: `app.use("*", errorPage((failure) => failure.status === 401 ? { redirect: "/login" } : ErrorPage(failure)))`. `failure` is `{ code, status, message }`. It is used only when the client asked for HTML and the endpoint returns HTML, for declared failures, the ones thrown before the handler (401, 400, 406) and unexpected errors (500); the handler does not change.
+`c` is typed with the app's Env (`c.var.deps`, `c.get("now")`), what the guards set (`c.var.currentUser`) and the input. What the handler returns becomes the response: `ok(body)` is checked with `response` and sent as 200 JSON, `err(code)` (or a `Result` from a function, returned as it is) as JSON with the status of the failure's kind. An `err` whose code is not in `failures` or a guard's is a type error. `hc` and the OpenAPI document see the same success and failures, each code with its status. A handler without `response` is a page ([pages.md](pages.md)): it returns a `Response`, and its failures are shown on the app's error page.
+
+What an API answers is fixed by its declaration, not by `Accept`. To send a file (an R2 object) or to send people elsewhere, write a handler without `response` and return a `Response` (`c.body(...)`, `c.redirect(...)`).
+
+`createEndpoint` (`responses`, `reply`, a map of formats chosen by `Accept`, `file()`, `redirect()`) still works but is deprecated: write new endpoints with `createHandler`.
 
 An update is `PUT` with the whole input, the same schema as the create (`invoiceInputSchema`); use `PATCH` only when a client must change some fields and leave the rest. A change of state is not an update: it is a verb directory under the thing with only `POST` (`src/routes/invoices/[id]/send/index.ts` for `POST /invoices/:id/send`), not a `PATCH` of the status and not a noun (`/sending`). An undo is another verb (`publish` / `unpublish`).
 
-`index.ts` exports only endpoints built with createEndpoint (`GET` / `POST` / `PUT` / `PATCH` / `DELETE`); anything else there — a helper, a re-export, a default export — is stopped by lint `route-exports-endpoints`.
+`index.ts` exports only handlers built with `createHandler` (`GET` / `POST` / `PUT` / `PATCH` / `DELETE`); anything else there — a helper, a re-export, a default export — is stopped by lint `route-exports-endpoints`.
 
 What sits next to it is up to you. Starting a file that is not an endpoint with `_` makes it easy to tell apart (`_response.ts`, as in Void). `hnk prepare` reads only `index.ts` (or `index.tsx`), and skips directories that start with `_`.
 

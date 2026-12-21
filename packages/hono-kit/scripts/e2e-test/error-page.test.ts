@@ -57,3 +57,31 @@ it("answers JSON from an endpoint that returns no HTML, even to a browser", asyn
 
   expect(res.headers.get("Content-Type")).toMatch(/^application\/json/);
 });
+
+it("shows the page for a failure of a page's auth, whatever the request accepts", async () => {
+  const res = await get(null, "/members/bob", { Accept: "application/json" });
+
+  expect(res.status).toBe(303);
+  expect(res.headers.get("Location")).toBe("/login");
+});
+
+it("shows the page for a failed input of a page", async () => {
+  const res = await get(alice, "/members/x", {});
+
+  expect(res.status).toBe(400);
+  expect(await res.text()).toBe("<h1>400 VALIDATION_ERROR</h1>");
+});
+
+it("shows the page for an unexpected error of a page", async () => {
+  const res = await get(alice, "/members/boom", {});
+
+  expect(res.status).toBe(500);
+  expect(await res.text()).toBe("<h1>500 INTERNAL</h1>");
+});
+
+it("answers JSON from a createHandler API, even to a browser", async () => {
+  const res = await get(alice, "/tickets/missing", html);
+
+  expect(res.status).toBe(404);
+  expect(res.headers.get("Content-Type")).toMatch(/^application\/json/);
+});

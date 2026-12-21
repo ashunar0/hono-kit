@@ -57,6 +57,9 @@ const CASTS = {
   // handler の中の reply と fn(c, ...): route の型が決まらないここでは、Hono のジェネリクスを照らし合わせきれない。
   // 形式を選んで JSON で返す sendFormat も同じで、本文の型は reply.success が宣言から決めている
   "endpoint.ts": 6,
+  // Hono の defineHandler を、使う形（オプション、handler の並び）だけの型で呼ぶ。defineHandler の型は handler の数ごとの
+  // 重ね書きで、auth・middleware の数が決まらない並びはどれにも合わない
+  "handler.ts": 1,
   // 登録された handler に貼った宣言（ROUTE）を読む。Hono の handler の型は、hnk の印を知らない
   "openapi.ts": 1,
   // createEndpoint が返す配列に DECLARATION を型だけで載せる。実行時に持たせる値は無い印なので

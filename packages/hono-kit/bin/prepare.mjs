@@ -1,10 +1,16 @@
 /**
- * src/routes から src/routes.gen.ts を書く（`hnk prepare`、見張るなら `--watch`）。
+ * src/routes と src/pages から src/routes.gen.ts（と src/pages.gen.ts）を書く（`hnk prepare`、見張るなら `--watch`）。
  * routes.gen.ts は git に入れない（Void の .void/ と同じ）。install・dev・check のたびに書くので、古いまま残らない。
  * - src/routes/**\/index.ts（JSX を書くなら index.tsx）: export された GET / POST / PUT / PATCH / DELETE が 1 本ずつ endpoint になる。
  *   ディレクトリがパス、[id] は :id、[...path] は残り全部（:path{.+}）、(名前) は URL に出ない（route group）。
  *   _ で始まるファイルとディレクトリは読まない
- * - AppType: 全 endpoint の入力と応答。hc に渡す。チェーンせず、1 本ずつ & で並べる
+ * - src/pages/**\/index.ts（.tsx）: ページ。URL の規則は src/routes と同じで、export されたメソッドを 1 本ずつ登録する。
+ *   ページとルートで URL がぶつかったら止める
+ *   - layout.tsx: export された Layout を、浅い順に app.use(そのディレクトリ/*, jsxRenderer(Layout)) で登録する
+ *   - _not-found.tsx（直下だけ）: export された handler（c.render まで書く）を、どこにも当たらない URL のページにする。
+ *     ステータスの 404 は生成側が書く。src/routes の一番上の段（/api など）の下は、今までどおり JSON の 404
+ *   - src/pages.gen.ts: ページの URL の型（Pages）と href。ブラウザからも読むので、サーバーのものは import しない
+ * - AppType: src/routes の全 endpoint の入力と応答（ページは入らない）。hc に渡す。チェーンせず、1 本ずつ & で並べる
  * - Register: src/main.ts の makeDeps を hono-kit に教える（deps と bindings の型はそこから）。アプリは書かない
  * - crons: src/crons/**\/*.ts の `export const cron = createCron({ schedule: "..." }, ...)` の一覧。名前はファイルの場所。
  *   wrangler.jsonc があれば triggers.crons と見比べ、ずれていたら止める（片方だけ直すと、黙って動かなくなるので）。
@@ -191,6 +197,132 @@ const wranglerProblems = (src, crons, jobs) => {
   ];
 };
 
+/**
+ * dir の下の index.ts / index.tsx が export する GET / POST / ... を 1 本ずつ並べる。
+ * kind は import の名前の頭（route0、page0）
+ */
+const handlersIn = (dir, kind, problems) => {
+  const files = filesIn(dir)
+    .filter((f) => ENTRY_NAMES.includes(path.basename(f)))
+    .sort();
+  // index.ts と index.tsx が同じディレクトリにあると、どちらが handler か決まらない
+  const dirs = new Set();
+  for (const file of files) {
+    const at = path.dirname(file);
+    if (dirs.has(at)) problems.push(`${at}: both index.ts and index.tsx. Keep one`);
+    dirs.add(at);
+  }
+  const endpoints = files.flatMap((file, i) => {
+    const relative = path.relative(dir, path.dirname(file)).split(path.sep).join("/");
+    const routePath = routePathOf(relative, file, problems);
+    const names = valueExportsOf(file, problems);
+
+    for (const name of names) {
+      const meant = METHODS.find((m) => m === name.toUpperCase());
+      if (meant && meant !== name) problems.push(`${file}: export ${name} is not a method. Did you mean ${meant}?`);
+    }
+    const found = METHODS.filter((m) => names.includes(m));
+    if (found.length === 0) problems.push(`${file}: no ${METHODS.join(" / ")} export, so it is no ${kind === "page" ? "page" : "endpoint"}`);
+
+    return found.map((method) => ({ path: routePath, method, module: `${kind}${i}`, file, kind }));
+  });
+  return { files, endpoints };
+};
+
+/** レイアウトのファイル。そのディレクトリから下のページを包む */
+const LAYOUT_NAMES = ["layout.ts", "layout.tsx"];
+
+/**
+ * src/pages の layout.tsx を、浅い順に。app.use(パス, jsxRenderer(Layout)) で登録するので、
+ * 外側のレイアウトが先に登録され、内側のレイアウトは Layout を props で受け取って包まれる（Hono の入れ子のレイアウト）
+ */
+const layoutsIn = (pagesDir, problems) => {
+  const files = filesIn(pagesDir).filter((f) => LAYOUT_NAMES.includes(path.basename(f)));
+  const layouts = files.flatMap((file) => {
+    const relative = path.relative(pagesDir, path.dirname(file)).split(path.sep).join("/");
+    if (!valueExportsOf(file, problems).includes("Layout")) {
+      problems.push(`${file}: no Layout export. Export the layout component: export const Layout = ({ children }) => ...`);
+      return [];
+    }
+    const at = routePathOf(relative, file, problems);
+    return [{ file, depth: relative === "" ? 0 : relative.split("/").length, pattern: at === "/" ? "*" : `${at}/*` }];
+  });
+  const dirs = new Set();
+  for (const { file } of layouts) {
+    if (dirs.has(path.dirname(file))) problems.push(`${path.dirname(file)}: both layout.ts and layout.tsx. Keep one`);
+    dirs.add(path.dirname(file));
+  }
+  return layouts
+    .sort((a, b) => a.depth - b.depth || (a.pattern < b.pattern ? -1 : 1))
+    .map((layout, i) => ({ ...layout, module: `layout${i}` }));
+};
+
+/** どのページにも当たらない URL のページ。src/pages の直下だけ */
+const NOT_FOUND_NAMES = ["_not-found.ts", "_not-found.tsx"];
+
+/**
+ * src/pages/_not-found.tsx。ページと同じく、ファイルの中で c.render まで書いた handler を export する。
+ * どのメソッドにも返すので、名前はメソッドではなく handler。無ければ null
+ */
+const notFoundIn = (pagesDir, problems) => {
+  const files = NOT_FOUND_NAMES.map((name) => path.join(pagesDir, name)).filter((f) => fs.existsSync(f));
+  if (files.length === 0) return null;
+  if (files.length > 1) problems.push(`${pagesDir}: both _not-found.ts and _not-found.tsx. Keep one`);
+  const file = files[0];
+  if (!valueExportsOf(file, problems).includes("handler"))
+    problems.push(
+      `${file}: no handler export. Export the page shown for a URL no page has: export const handler = (c: Context<RegisteredEnv>) => c.render(<NotFound />)`,
+    );
+  return { file };
+};
+
+/**
+ * src/routes の一番上の段（/api など）。その下で、どの endpoint にも当たらない URL は JSON の 404 にする。
+ * :param や / に置いた endpoint は、ページの URL と見分けられないので数えない
+ */
+const apiPrefixesOf = (routes) =>
+  [...new Set(routes.map((e) => e.path.split("/")[1]).filter((s) => s && !s.startsWith(":")))]
+    .sort()
+    .map((s) => `/${s}`);
+
+/**
+ * src/pages.gen.ts: ページ（GET のあるもの）の URL と、その :param から URL を作る href。
+ * アイランド（ブラウザ）からも import するので、型と小さな関数だけにし、サーバーのものは import しない
+ */
+const pagesCode = (pages) => {
+  const linked = [...new Map(pages.filter((e) => e.method === "GET").map((e) => [e.path, e])).values()];
+  const paramsOf = (p) =>
+    p
+      .split("/")
+      .filter((s) => s.startsWith(":"))
+      .map((s) => s.slice(1).replace(/\{.*\}$/, ""));
+  const entries = linked.map(({ path: p }) => {
+    const params = paramsOf(p);
+    return `  "${p}": {${params.length > 0 ? ` ${params.map((name) => `${name}: string`).join("; ")} ` : ""}};`;
+  });
+  return [
+    "// Generated by `hnk prepare` from src/pages. Do not edit; run `pnpm hnk prepare`",
+    "",
+    "/** Every page (with GET) and the params its path takes */",
+    `export type Pages = {${entries.length > 0 ? `\n${entries.join("\n")}\n` : ""}};`,
+    "",
+    "/**",
+    " * A page's URL, its params filled in (encoded): `href(\"/groups/:slug\", { slug })`.",
+    " * Write the query or the hash after it yourself",
+    " */",
+    "export const href = <P extends keyof Pages>(",
+    "  path: P,",
+    "  ...[params]: {} extends Pages[P] ? [] : [Pages[P]]",
+    "): string =>",
+    "  path.replace(/:(\\w+)(\\{[^}]*\\})?/g, (_, name: string, pattern?: string) => {",
+    "    const value = (params as Record<string, string> | undefined)?.[name] ?? \"\";",
+    "    // [...path] takes the rest of the path: each segment is encoded, the slashes stay",
+    "    return pattern ? value.split(\"/\").map(encodeURIComponent).join(\"/\") : encodeURIComponent(value);",
+    "  });",
+    "",
+  ].join("\n");
+};
+
 /** 生成するコード、または止める理由 */
 export const generate = (src) => {
   const routesDir = path.join(src, "routes");
@@ -200,41 +332,23 @@ export const generate = (src) => {
     problems.push(`${main} is missing. It builds the app and exports makeDeps (the deps handlers read in c.var.deps)`);
   else if (!valueExportsOf(main, problems).includes("makeDeps"))
     problems.push(`${main}: no makeDeps export. Export the function that builds deps: export const makeDeps = (env: Env) => ({ ... })`);
-  const files = filesIn(routesDir).sort();
   const importPath = (file) => `./${path.relative(src, file).replace(/\.tsx?$/, "")}`;
 
-  // endpoint
-  const routeFiles = files.filter((f) => ENTRY_NAMES.includes(path.basename(f)));
-  // index.ts と index.tsx が同じディレクトリにあると、どちらが endpoint か決まらない
-  const dirs = new Set();
-  for (const file of routeFiles) {
-    const dir = path.dirname(file);
-    if (dirs.has(dir)) problems.push(`${dir}: both index.ts and index.tsx. Keep one`);
-    dirs.add(dir);
-  }
-  const endpoints = routeFiles.flatMap((file, i) => {
-    const dir = path.relative(routesDir, path.dirname(file)).split(path.sep).join("/");
-    const routePath = routePathOf(dir, file, problems);
-    const names = valueExportsOf(file, problems);
-
-    for (const name of names) {
-      const meant = METHODS.find((m) => m === name.toUpperCase());
-      if (meant && meant !== name) problems.push(`${file}: export ${name} is not a method. Did you mean ${meant}?`);
-    }
-    const found = METHODS.filter((m) => names.includes(m));
-    if (found.length === 0) problems.push(`${file}: no ${METHODS.join(" / ")} export, so it is no endpoint`);
-
-    return found.map((method) => ({ path: routePath, method, module: `route${i}`, file }));
-  });
+  // endpoint（src/routes）とページ（src/pages）。同じ規則でディレクトリが URL、export の名前がメソッド
+  const routes = handlersIn(routesDir, "route", problems);
+  const pagesDir = path.join(src, "pages");
+  const hasPages = fs.existsSync(pagesDir);
+  const pages = hasPages ? handlersIn(pagesDir, "page", problems) : { files: [], endpoints: [] };
+  const endpoints = [...routes.endpoints, ...pages.endpoints];
   // 1 つの URL は 1 つの index.ts。group を外した結果ぶつかったら、[id] と [itemId] のように param 名だけ
-  // 違う場合も同じ URL なので、形で比べて止める
+  // 違う場合も同じ URL なので、形で比べて止める。ページとルートの間も同じ
   const owners = new Map();
   const clashes = new Set();
   for (const e of endpoints) {
     const shape = shapeOf(e.path);
     const owner = owners.get(shape);
     if (!owner) owners.set(shape, { file: e.file, path: e.path });
-    // 同じディレクトリの index.ts と index.tsx は上で止めている
+    // 同じディレクトリの index.ts と index.tsx は handlersIn で止めている
     else if (owner.file !== e.file && path.dirname(owner.file) !== path.dirname(e.file)) {
       const also = owner.path === e.path ? owner.file : `${owner.path} in ${owner.file}`;
       clashes.add(`${e.file}: ${e.path} is also ${also}. One URL, one index file`);
@@ -242,6 +356,9 @@ export const generate = (src) => {
   }
   problems.push(...clashes);
   endpoints.sort(byPath);
+
+  const layouts = hasPages ? layoutsIn(pagesDir, problems) : [];
+  const notFound = hasPages ? notFoundIn(pagesDir, problems) : null;
 
   const cronsDir = path.join(src, "crons");
   const cronFiles = fs.existsSync(cronsDir) ? filesIn(cronsDir).filter(isEntryFile).sort() : [];
@@ -261,24 +378,52 @@ export const generate = (src) => {
 
   if (problems.length > 0) return { problems };
 
-  const schemas = endpoints.map(
+  const apis = endpoints.filter((e) => e.kind === "route");
+  const schemas = apis.map(
     (e) => `EndpointSchema<"${e.method.toLowerCase()}", "${e.path}", typeof ${e.module}.${e.method}>`,
   );
+  const prefixes = apiPrefixesOf(routes.endpoints);
+  const used = endpoints.length > 0 || layouts.length > 0 || notFound !== null;
   const lines = [
-    "// Generated by `hnk prepare` from src/routes. Do not edit; run `pnpm hnk prepare`",
+    "// Generated by `hnk prepare` from src/routes and src/pages. Do not edit; run `pnpm hnk prepare`",
     'import type { Hono } from "hono";',
+    ...(layouts.length > 0 ? ['import { jsxRenderer } from "hono/jsx-renderer";'] : []),
     'import type { makeDeps } from "./main";',
-    `import { registerEndpoint${endpoints.length > 0 ? ", type EndpointSchema" : ""} } from "hono-kit";`,
-    ...routeFiles.map((file, i) => `import * as route${i} from "${importPath(file)}";`),
+    `import { ${notFound ? "NotFound, " : ""}registerEndpoint${schemas.length > 0 ? ", type EndpointSchema" : ""} } from "hono-kit";`,
+    ...routes.files.map((file, i) => `import * as route${i} from "${importPath(file)}";`),
+    ...pages.files.map((file, i) => `import * as page${i} from "${importPath(file)}";`),
+    ...layouts.map((l) => `import * as ${l.module} from "${importPath(l.file)}";`),
+    ...(notFound ? [`import * as notFound from "${importPath(notFound.file)}";`] : []),
     ...cronFiles.map((file, i) => `import * as cron${i} from "${importPath(file)}";`),
     ...jobFiles.map((file, i) => `import * as job${i} from "${importPath(file)}";`),
     "",
-    "/** Every endpoint, static paths first. buildApp calls this once, after its middleware */",
-    `export const registerRoutes = (${endpoints.length > 0 ? "app" : "_app"}: Parameters<typeof registerEndpoint>[0]) => {`,
+    ...(notFound
+      ? [
+          "/** The top segments of src/routes. A URL under them that no endpoint has is answered as JSON, the rest with the 404 page */",
+          `const apiPrefixes: string[] = [${prefixes.map((p) => `"${p}"`).join(", ")}];`,
+          "",
+        ]
+      : []),
+    "/**",
+    " * Every endpoint and page, static paths first, after the layouts of src/pages (outer ones first).",
+    " * buildApp calls this once, after its middleware",
+    " */",
+    `export const registerRoutes = (${used ? "app" : "_app"}: Parameters<typeof registerEndpoint>[0]) => {`,
+    ...layouts.map((l) => `  app.use("${l.pattern}", jsxRenderer(${l.module}.Layout));`),
+    ...(notFound
+      ? [
+          "  app.notFound((c) => {",
+          "    if (apiPrefixes.some((p) => c.req.path === p || c.req.path.startsWith(`${p}/`)))",
+          "      return c.json({ error: { code: NotFound.code, message: NotFound.message } }, 404);",
+          "    c.status(404);",
+          "    return notFound.handler(c);",
+          "  });",
+        ]
+      : []),
     ...endpoints.map((e) => `  registerEndpoint(app, "${e.method}", "${e.path}", ${e.module}.${e.method});`),
     "};",
     "",
-    "/** Every endpoint's input and responses. hc<AppType>(url) gives a typed client */",
+    "/** Every endpoint's input and responses (src/routes; pages are not in it). hc<AppType>(url) gives a typed client */",
     `export type AppType = Hono<{},${schemas.length > 0 ? `\n  ${schemas.join("\n  & ")}\n` : " {}"}>;`,
     "",
     "/** Every cron in src/crons, named by its file. createWorker({ crons }) on Workers, startCrons(crons) from hono-kit-node on Node */",
@@ -296,10 +441,18 @@ export const generate = (src) => {
     "",
   ];
 
-  return { code: lines.join("\n") };
+  return { code: lines.join("\n"), ...(hasPages && { pages: pagesCode(pages.endpoints) }) };
 };
 
-/** 中身が変わったときだけ書く。保存のたびに routes.gen.ts を触らないように。hono-kit/vite も使う */
+/** 中身が変わったときだけ書く。保存のたびに生成物を触らないように */
+const writeIfChanged = (out, code) => {
+  if (!fs.existsSync(out) || fs.readFileSync(out, "utf8") !== code) {
+    fs.writeFileSync(out, code);
+    console.log(`✓ ${out} written`);
+  }
+};
+
+/** routes.gen.ts と、src/pages があれば pages.gen.ts を書く。hono-kit/vite も使う */
 export const writeRoutes = (src) => {
   const out = path.join(src, "routes.gen.ts");
   const result = generate(src);
@@ -307,10 +460,8 @@ export const writeRoutes = (src) => {
     console.error(`✗ ${out} not written:\n${result.problems.map((p) => `  ${p}`).join("\n")}`);
     return false;
   }
-  if (!fs.existsSync(out) || fs.readFileSync(out, "utf8") !== result.code) {
-    fs.writeFileSync(out, result.code);
-    console.log(`✓ ${out} written`);
-  }
+  writeIfChanged(out, result.code);
+  if (result.pages !== undefined) writeIfChanged(path.join(src, "pages.gen.ts"), result.pages);
   return true;
 };
 
@@ -330,10 +481,11 @@ export const prepare = ({ watch }) => {
     clearTimeout(timer);
     timer = setTimeout(() => writeRoutes(src), 50);
   };
-  // crons と jobs は無い間は見張れないので、src ごと見て、この 3 つの変更だけ拾う
-  const watched = ["routes", "crons", "jobs"].map((dir) => path.join(src, dir));
+  // pages・crons・jobs は無い間は見張れないので、src ごと見て、この 4 つの変更だけ拾う（pages.gen.ts は含めない）
+  const watched = ["routes", "pages", "crons", "jobs"].map((dir) => path.join(src, dir));
   fs.watch(src, { recursive: true }, (_, file) => {
-    if (file && watched.some((dir) => path.join(src, file).startsWith(dir))) again();
+    const changed = file && path.join(src, file);
+    if (changed && watched.some((dir) => changed === dir || changed.startsWith(`${dir}${path.sep}`))) again();
   });
   if (fs.existsSync("wrangler.jsonc")) fs.watch("wrangler.jsonc", again);
   console.log(`watching ${watched.join(", ")}`);

@@ -254,3 +254,106 @@ test("job があるのに、consumer が無いか max_retries が足りなけれ
 test("job が無ければ、consumer の max_retries は見ない", () => {
   assert.ok(generate(appWithJobs({}, '{ "queues": { "consumers": [{ "queue": "other" }] } }')).code);
 });
+
+/** src/routes と src/pages の下のファイル */
+const appWithPages = (routes, pages) => {
+  const src = appWith(routes);
+  for (const [file, text] of Object.entries(pages)) {
+    const full = path.join(src, "pages", file);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, text);
+  }
+  return src;
+};
+
+const PAGE = "export const GET = createHandler({ auth: allowAnonymous }, (c) => c.render(''));\n";
+const LAYOUT = "export const Layout = ({ children }) => children;\n";
+
+test("src/pages のページを src/routes と同じ規則で登録し、静的な段を先にする。AppType には入れない", () => {
+  const { code } = generate(
+    appWithPages(
+      { "api/events/index.ts": ENDPOINT },
+      { "index.tsx": PAGE, "groups/[slug]/index.tsx": PAGE, "groups/new/index.tsx": PAGE, "account.tsx": "export const x = 1;\n" },
+    ),
+  );
+  assert.deepEqual(registered(code), ["GET /", "GET /api/events", "GET /groups/new", "GET /groups/:slug"]);
+  assert.match(code, /import \* as page0 from "\.\/pages\/groups\/\[slug\]\/index";/);
+  assert.match(code, /EndpointSchema<"get", "\/api\/events"/);
+  assert.doesNotMatch(code, /EndpointSchema<"get", "\/groups/);
+});
+
+test("ページに GET などの export が無ければ止まる", () => {
+  const { problems } = generate(appWithPages({ "api/index.ts": ENDPOINT }, { "index.tsx": "export const registerPages = () => {};\n" }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /pages\/index\.tsx: no GET \/ POST \/ PUT \/ PATCH \/ DELETE export, so it is no page/);
+});
+
+test("ページとルートで URL がぶつかったら止まる", () => {
+  const { problems } = generate(appWithPages({ "events/[id]/index.ts": ENDPOINT }, { "events/[eventId]/index.tsx": PAGE }));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /pages\/events\/\[eventId\]\/index\.tsx: \/events\/:eventId is also \/events\/:id in .*routes\/events\/\[id\]\/index\.ts/);
+});
+
+test("layout.tsx を浅い順に、そのディレクトリから下へ jsxRenderer で登録する", () => {
+  const { code } = generate(
+    appWithPages(
+      { "api/index.ts": ENDPOINT },
+      { "manage/layout.tsx": LAYOUT, "layout.tsx": LAYOUT, "groups/[slug]/layout.tsx": LAYOUT, "index.tsx": PAGE },
+    ),
+  );
+  const uses = [...code.matchAll(/app\.use\("([^"]*)", jsxRenderer\((layout\d)\.Layout\)\)/g)].map((m) => m[1]);
+  assert.deepEqual(uses, ["*", "/manage/*", "/groups/:slug/*"]);
+  assert.match(code, /import \* as layout0 from "\.\/pages\/layout";/);
+  // レイアウトはページより先に登録する
+  assert.ok(code.indexOf("jsxRenderer(layout") < code.indexOf("registerEndpoint(app"));
+});
+
+test("Layout を export しない layout.tsx は止める", () => {
+  const { problems } = generate(appWithPages({ "api/index.ts": ENDPOINT }, { "layout.tsx": "export default () => null;\n" }));
+  assert.match(problems[0], /layout\.tsx: no Layout export/);
+});
+
+test("_not-found.tsx があれば、src/routes の一番上の段の下は JSON、それ以外は 404 にしてから handler", () => {
+  const { code } = generate(
+    appWithPages(
+      { "api/events/index.ts": ENDPOINT, "webhooks/index.ts": ENDPOINT },
+      { "index.tsx": PAGE, "_not-found.tsx": "export const handler = (c) => c.render('');\n" },
+    ),
+  );
+  assert.match(code, /const apiPrefixes: string\[\] = \["\/api", "\/webhooks"\];/);
+  assert.match(code, /c\.status\(404\);\n    return notFound\.handler\(c\);/);
+  assert.match(code, /import \{ NotFound, registerEndpoint/);
+});
+
+test("handler を export しない _not-found.tsx は止める", () => {
+  const { problems } = generate(appWithPages({ "api/index.ts": ENDPOINT }, { "_not-found.tsx": "export const NotFound = () => null;\n" }));
+  assert.match(problems[0], /_not-found\.tsx: no handler export/);
+});
+
+test("_not-found.tsx が無ければ notFound は登録しない（createApp の JSON の 404 のまま）", () => {
+  const { code } = generate(appWithPages({ "api/index.ts": ENDPOINT }, { "index.tsx": PAGE }));
+  assert.doesNotMatch(code, /app\.notFound/);
+});
+
+test("pages.gen.ts: GET のあるページの URL と params の型、href。サーバーのものは import しない", () => {
+  const { pages } = generate(
+    appWithPages(
+      { "api/index.ts": ENDPOINT },
+      {
+        "index.tsx": PAGE,
+        "groups/[slug]/index.tsx": PAGE,
+        "files/[...path]/index.tsx": PAGE,
+        "forms/index.tsx": "export const POST = createHandler({ auth: allowAnonymous }, (c) => c.body(null));\n",
+      },
+    ),
+  );
+  assert.match(pages, /"\/": \{\};/);
+  assert.match(pages, /"\/groups\/:slug": \{ slug: string \};/);
+  assert.match(pages, /"\/files\/:path\{\.\+\}": \{ path: string \};/);
+  assert.doesNotMatch(pages, /\/forms/);
+  assert.doesNotMatch(pages, /^import/m);
+});
+
+test("src/pages が無ければ pages.gen.ts は作らない", () => {
+  assert.equal(generate(appWith({ "api/index.ts": ENDPOINT })).pages, undefined);
+});

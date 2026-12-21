@@ -2,6 +2,32 @@
 
 What changed in each version of hono-kit, and how to rewrite an app for what breaks. Versions before 0.6.0 are not listed.
 
+## Unreleased
+
+### Added
+
+- `createHandler(options, handler)`, the successor of `createEndpoint`, for an API and for a page alike. Its options are `auth` (required), `middleware`, `param` / `query` / `header` / `cookie` / `json`, `response` and `failures`; the handler receives `(c, input)`, with `c` typed by the app's Env, the guards and the input
+  - With `response` (an API), the handler returns a `Result` and nothing else: `ok(body)` is checked with `response` and sent as 200 JSON, `err(code)` as JSON with the status of the failure's kind. Only the codes of `failures` and of the guards may be returned. `hc` and the OpenAPI document see both
+  - Without it (a page), the handler returns a `Response` and nothing else. A failure of its guard, its input or an unexpected error is shown on the app's error page (`errorPage`), whatever the request accepts
+  - It has no map of formats, `file()`, `redirect()` nor `reply`. A file or a redirect is a handler without `response` that returns `c.body(...)` or `c.redirect(...)`
+- Pages under `src/pages/`: `hnk prepare` registers the `GET` / `POST` / ... of each `index.tsx` with the same rules as `src/routes/`, each `layout.tsx` (its `Layout`, outer ones first) with `jsxRenderer`, and the `handler` of `src/pages/_not-found.tsx` as the 404 page (after setting the status to 404). A URL under the top directories of `src/routes/` still gets the JSON 404. A page and an endpoint at the same URL stop `hnk prepare`. Pages are not in `AppType`
+- `src/pages.gen.ts`, written by `hnk prepare` when there is `src/pages/`: `href("/groups/:slug", { slug })` builds a page's URL, and a URL with no page or a missing param is a type error. It imports nothing from the server, so the browser may import it
+- `RegisteredEnv` is exported, to type `c` in a layout or in `_not-found.tsx`
+
+### Changed
+
+- A failed input is turned into `VALIDATION_ERROR` in `onError`. Hono's `defineHandler` hands what a middleware throws to `onError` where it is thrown, so the wrapper that caught it around the endpoint (`around`, `asValidationError`) is gone. Answers do not change
+- `err(...)` keeps a code as its literal (`err(NotFound.code)` is an err of `"NOT_FOUND"`, not of `string`)
+- Lint `route-exports-endpoints` takes `createHandler` too, and checks `src/pages/**/index.tsx` as well. `route-replies-through-reply` no longer looks at files that use only `createHandler`
+
+### Deprecated
+
+- `createEndpoint`, with `reply`, maps of formats, `file()` and `redirect()`. To rewrite an endpoint: move `request`'s parts up into the options, write the 200's schema as `response` and the failures of `errorResponses(...)` as `failures: [...]`, take the input from the second argument, and return `ok(body)` for `reply.success(body)` and `err(code)` (or the failed `Result`) for `reply.failure(code)`
+
+### Changed (template)
+
+- `src/pages.gen.ts` is in `.gitignore`, and `wrangler dev` writes again when `src/pages` changes. In an existing app, add `src/pages.gen.ts` to `.gitignore` and `"src/pages"` to `watch_dir` in `build` of `wrangler.jsonc`
+
 ## 0.20.0
 
 ### Added

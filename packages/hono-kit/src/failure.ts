@@ -1,4 +1,4 @@
-import type { ErrorHandler } from "hono";
+import type { Context, ErrorHandler, MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -169,8 +169,50 @@ export const errorBody = (code: string, message: string, details?: unknown) => (
   error: details === undefined ? { code, message } : { code, message, details },
 });
 
+/**
+ * Where a request is in an hnk handler: "validating" once its auth and middleware have let it through, "started" once
+ * the handler itself runs. Kept per request rather than in c's variables, so it does not show up in the app's Env
+ */
+const stages = new WeakMap<Context, "validating" | "started">();
+
+/**
+ * The last middleware of an hnk handler: what is thrown from here until the handler starts is about the input.
+ * A new one per handler, so the handler's declaration (ROUTE) can ride on it: Hono registers the parts of a
+ * composed handler one by one, so what is attached to the composed one is not in app.routes
+ */
+export const markValidating = (): MiddlewareHandler => async (c, next) => {
+  stages.set(c, "validating");
+  await next();
+};
+
+/** The handler has started: a 400 it throws is its own, not the input's */
+export const markStarted = (c: Context) => {
+  stages.set(c, "started");
+};
+
+type StandardIssues = Parameters<typeof invalid>[0];
+
+/**
+ * Hono's defineHandler answers input it cannot read or that fails a schema with its own HTTPException(400).
+ * It hands that to onError where it is thrown (as every Hono middleware chain does), so it is turned into the
+ * ValidationError every handler with input declares here. Only the first target that failed is reported
+ * (param → query → header → cookie → json), as each field is named in it
+ */
+const asValidationError = (error: Error, c: Context): Error => {
+  if (
+    !(error instanceof HTTPException) ||
+    error instanceof HnkError ||
+    error.status !== 400 ||
+    stages.get(c) !== "validating"
+  )
+    return error;
+  const failed = (error.cause as { issues?: { issues: StandardIssues }[] } | undefined)?.issues?.[0];
+  return invalid(failed?.issues ?? [{ message: error.message }]);
+};
+
 /** The single exit for every failure. `app.onError(onError)` */
-export const onError: ErrorHandler = async (error, c) => {
+export const onError: ErrorHandler = async (thrown, c) => {
+  const error = asValidationError(thrown, c);
   const shown =
     error instanceof HnkError
       ? {
