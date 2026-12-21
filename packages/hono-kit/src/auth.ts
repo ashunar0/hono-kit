@@ -3,7 +3,7 @@ import { createMiddleware } from "hono/factory";
 import { guard } from "./endpoint.js";
 import { fail } from "./failure.js";
 import { Unauthorized } from "./failures.js";
-import type { DepsVariables, RegisteredDeps } from "./register.js";
+import type { DepsVariables, RegisteredDeps, RegisteredEnv } from "./register.js";
 
 /**
  * Who may call an endpoint: `requireAuth`, `optionalAuth` and `allowAnonymous`, and who is signed in (`CurrentUser`).
@@ -95,6 +95,14 @@ export const optionalAuth = createMiddleware<{
   c.set("currentUser", await getCurrentUser(c));
   await next();
 });
+
+/**
+ * The Env of what draws around a page: a layout and the handler of _not-found.tsx (`Context<PageEnv>`).
+ * currentUser is always set there: by the page's guard, before the 404 page, or as null before the error page
+ */
+export type PageEnv = RegisteredEnv & {
+  Variables: { currentUser: CurrentUser | null };
+};
 
 /**
  * For routes.gen.ts: sets currentUser before the 404 page, as optionalAuth does for a page, so its layout reads who is signed in.

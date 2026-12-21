@@ -35,13 +35,13 @@ A function that reads a page's data and makes its props (including one that puts
 
 - Hono's `jsxRenderer` writes `<!DOCTYPE html>`: do not write it in a layout
 - A nested layout (`src/pages/manage/layout.tsx`) receives the outer one as `Layout` and draws itself inside it: `({ children, Layout }) => <Layout><nav />{children}</Layout>`
-- A layout reads what it needs itself, with `c` as its second argument (`Context<RegisteredEnv>`). Who is signed in is `c.var.currentUser`, which the page's guard set: the layout does not read the session again. A page passes only what is its own (the title) as the second argument of `c.render`. Type that argument once with `declare module "hono" { interface ContextRenderer { ... } }`
+- A layout reads what it needs itself, with `c` as its second argument (`Context<PageEnv>`). Who is signed in is `c.var.currentUser` (`CurrentUser | null`), which the page's guard set: the layout does not read the session again. It is set on the 404 page and on the error page too (`null` there when the request stopped before the guard, as a signed-out 401 does). A page passes only what is its own (the title) as the second argument of `c.render`. Type that argument once with `declare module "hono" { interface ContextRenderer { ... } }`
 
 ## The 404 page
 
-`src/pages/_not-found.tsx` (directly under `src/pages/`) exports `handler`, which draws the page for a URL no page has, as a page does: `export const handler = (c: Context<RegisteredEnv>) => c.render(<NotFound />, { title: "Not found" })`. `hnk prepare` registers it with `app.notFound` and sets the status to 404 before it runs. It is `handler`, not `GET`: it answers every method.
+`src/pages/_not-found.tsx` (directly under `src/pages/`) exports `handler`, which draws the page for a URL no page has, as a page does: `export const handler = (c: Context<PageEnv>) => c.render(<NotFound />, { title: "Not found" })`. `hnk prepare` registers it with `app.notFound` and sets the status to 404 before it runs. It is `handler`, not `GET`: it answers every method.
 
-No page's guard runs for such a URL, so `routes.gen.ts` sets `currentUser` before `handler` as `optionalAuth` does, and the layout reads it as on any page. In an app whose deps have no `sessionUser` (no sign-in), it is `null`. To read it in `handler` too, type `c` as `Context<RegisteredEnv & { Variables: { currentUser: CurrentUser | null } }>`.
+No page's guard runs for such a URL, so `routes.gen.ts` sets `currentUser` before `handler` as `optionalAuth` does, and the layout reads it as on any page. In an app whose deps have no `sessionUser` (no sign-in), it is `null`. `handler` reads it as `c.var.currentUser` too.
 
 A URL under the top directories of `src/routes/` (`/api` when the endpoints are in `src/routes/api/`) still gets the JSON 404, so a client of the API never gets a page.
 

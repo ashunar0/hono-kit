@@ -69,6 +69,8 @@ export const errorPageFor = async (
     return undefined;
 
   c.status(failure.status as ContentfulStatusCode);
+  // Stopped before the guard set it (a 401, a failed input): the layout reads it as signed out
+  if (c.get("currentUser") === undefined) c.set("currentUser", null);
   const result = await render(failure, c);
   if (result instanceof Response) return result;
   if (typeof result === "object" && "redirect" in result)

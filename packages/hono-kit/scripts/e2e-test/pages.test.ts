@@ -24,6 +24,12 @@ it("gives the page its input and the signed-in user", async () => {
   expect(await res.text()).toContain("<h1>bob seen by alice</h1>");
 });
 
+it("gives a layout the signed-in user from c.var.currentUser", async () => {
+  expect(await (await get("/account")).text()).toBe(
+    "<!DOCTYPE html><html><body><header>alice</header><h1>Account</h1></body></html>",
+  );
+});
+
 it("gives an optionalAuth page the signed-in user, or null when signed out", async () => {
   expect(await (await get("/welcome")).text()).toContain("<h1>Welcome, alice</h1>");
   expect(await (await appAs(null).request("/welcome", {}, env)).text()).toContain("<h1>Welcome, guest</h1>");

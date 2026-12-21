@@ -100,3 +100,19 @@ it("answers with what the error page returns, at the failure's status", async ()
   expect(res.status).toBe(404);
   expect(await res.text()).toBe("<main>NOT_FOUND</main>");
 });
+
+it("draws the error page in the layout with currentUser null when the guard stopped the request", async () => {
+  const app = createApp({
+    makeDeps: (...args: Parameters<typeof makeDeps>) => ({ ...makeDeps(...args), sessionUser: () => Promise.resolve(null) }),
+  }).use(
+    "*",
+    errorPage((failure, c) => c.render(`${failure.status} ${failure.code}`)),
+  );
+  registerRoutes(app);
+  const res = await app.request("/account", { headers: html }, env);
+
+  expect(res.status).toBe(401);
+  expect(await res.text()).toBe(
+    "<!DOCTYPE html><html><body><header>signed out</header>401 UNAUTHORIZED</body></html>",
+  );
+});

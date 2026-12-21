@@ -39,6 +39,7 @@ export {
   setCurrentUserForNotFound,
   userId,
   type CurrentUser,
+  type PageEnv,
   type SessionUser,
   type UserId,
 } from "./auth.js";
