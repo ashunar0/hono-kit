@@ -9,7 +9,7 @@ hono-kit fixes only the places below. How the rest of `src/` is split (domains, 
 | `src/auth.ts`                         | `sessionUser(headers)`: who is signed in, read with the app's auth provider                              |
 | `src/db/index.ts`, `src/db/schema.ts` | The database driver, and the tables                                                                      |
 | `src/routes/`                         | The endpoints. The directory is the URL ([resources.md](resources.md))                                   |
-| `src/pages/`                          | The pages, their `layout.tsx` and `_not-found.tsx`. The directory is the URL ([pages.md](pages.md))       |
+| `src/pages/`                          | The pages, their `layout.tsx`, `_not-found.tsx`, and the `_` files that read their props. The directory is the URL ([pages.md](pages.md)) |
 | `src/crons/`                          | The scheduled jobs, one file each ([inbound-outbound.md](inbound-outbound.md))                           |
 | `src/jobs/`                           | The jobs run from a queue, one file each ([inbound-outbound.md](inbound-outbound.md))                    |
 | `src/routes.gen.ts`, `src/pages.gen.ts` | Written by `hnk prepare`. Never edit them; not committed                                               |

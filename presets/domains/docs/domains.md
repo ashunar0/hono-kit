@@ -36,6 +36,8 @@ When several endpoints of a resource return the same shape and making it takes m
 - Only the routes of its own resource use it. Another resource reads only `_response.ts`, as before
 - An endpoint that needs a single read to make its response does it in place, without a `_read.ts`
 
+A page does the same: the reads that make its props go in a `_` file in `src/pages/`, in the nearest directory shared by the pages that use them (hono-kit's `docs/pages.md`). Neither goes in a domain.
+
 ## Between domains
 
 1. **Outside a domain, two of its files are read: `index.ts` and `rules.ts`** (`#/domains/budget/index`, never `#/domains/budget/queries`). A domain's own files import each other directly, never their own `index.ts`

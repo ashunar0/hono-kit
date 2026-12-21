@@ -21,6 +21,14 @@ export const GET = createHandler(
 - A failure before the handler (a guard's 401, a failed input) or an unexpected error is shown on the app's error page, whatever the request accepts. Register the page once in `src/main.ts`, before `registerRoutes(app)`: `app.use("*", errorPage((failure) => failure.status === 401 ? { redirect: "/login" } : <ErrorPage {...failure} />))`. `failure` is `{ code, status, message }`. The function also receives `c`, with the failure's status already set: return `c.render(<ErrorPage {...failure} />, { title })` to draw the page inside the app's layout (the layouts registered by `routes.gen.ts` have run by then for a page). Without `errorPage`, the failure is sent as JSON
 - To send people elsewhere or to send a file, return `c.redirect(...)` or `c.body(...)`
 
+## Reads that make a page's props
+
+A function that reads a page's data and makes its props (including one that puts together the reads of several domains) goes in a file whose name starts with `_`, in the nearest directory shared by the pages that use it. Used by one page, it sits next to that page (`src/pages/events/[id]/_read.ts`). When more pages use it and the shared directory moves up, move the file up with it.
+
+- It is the same idea as `_read.ts` in `src/routes/`, which the endpoints of one resource share
+- It does not go in a domain: putting reads together for a response is the entry point's work, not a domain's
+- `hnk prepare` reads only `index`, `layout` and `_not-found` (`.ts` or `.tsx`) in `src/pages/`, so a `_` file is never registered as a page. The `_` shows it is not a URL
+
 ## Layouts
 
 `layout.tsx` in a directory of `src/pages/` wraps every page from there down. It exports `Layout`, a component, and `hnk prepare` registers it with `app.use(<directory>/*, jsxRenderer(Layout))`, outer layouts first. Do not call `jsxRenderer` yourself.
