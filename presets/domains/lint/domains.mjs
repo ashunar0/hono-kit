@@ -181,9 +181,19 @@ const violationOf = (from, fromRel, target, typeOnly, names, root) => {
     if (isPkg(target, "hono") || isPkg(target, "hono-kit"))
       return "rules know nothing of HTTP or deps: keep them plain functions and values (a failure is a plain { code, kind, message } object)";
   }
-  if ((from.kind === "usecases" || from.kind === "usecases-shared") && isPkg(target, "drizzle-orm"))
+  // 型は通す。usecase は db を引数で受け取るので、その型（DrizzleD1Database など）が要る
+  if (
+    (from.kind === "usecases" || from.kind === "usecases-shared") &&
+    !typeOnly &&
+    isPkg(target, "drizzle-orm")
+  )
     return "usecases do not write SQL: put the read in queries.ts and the write in mutations.ts, and call them";
-  if (from.kind === "route" && !typeOnly && (isPkg(target, "drizzle-orm") || toDb))
+  // domain に渡す接続を作る drizzle()（drizzle-orm/d1 など）だけは、route からも読める
+  const connects =
+    target.pkg?.startsWith("drizzle-orm/") &&
+    names.length > 0 &&
+    names.every((n) => n === "drizzle");
+  if (from.kind === "route" && !typeOnly && !connects && (isPkg(target, "drizzle-orm") || toDb))
     return "A route does not touch the database: read through a domain's queries, write through its usecases";
   // 表は 1 つのドメインだけが持つ。queries と mutations が触るのは、schema.ts の自分の見出しの下の表だけ
   if ((from.kind === "queries" || from.kind === "mutations") && target.rel === "src/db/schema.ts") {
