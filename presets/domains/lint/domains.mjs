@@ -13,7 +13,7 @@ const isTest = (rel) => /\.(test|typetest|spec)\.tsx?$/.test(rel);
 
 /**
  * ファイルの種類。domain なら { kind: "index" | "rules" | "queries" | "mutations" | "usecases" | "usecases-shared", domain }、
- * route なら { kind: "route", resource }、複数のドメインにまたがる検索（src/queries）なら { kind: "cross-query" }。
+ * route なら { kind: "route", resource }、src/pages なら { kind: "page" }、複数のドメインにまたがる検索（src/queries）なら { kind: "cross-query" }。
  * どれでもなければ null
  */
 const kindOf = (rel) => {
@@ -27,6 +27,7 @@ const kindOf = (rel) => {
     const resource = route[1].split("/").find((s) => !/^\(.*\)$/.test(s));
     return { kind: "route", resource };
   }
+  if (rel.startsWith("src/pages/")) return { kind: "page" };
   if (rel.startsWith("src/queries/")) return { kind: "cross-query" };
   return null;
 };
@@ -188,13 +189,18 @@ const violationOf = (from, fromRel, target, typeOnly, names, root) => {
     isPkg(target, "drizzle-orm")
   )
     return "usecases do not write SQL: put the read in queries.ts and the write in mutations.ts, and call them";
-  // domain に渡す接続を作る drizzle()（drizzle-orm/d1 など）だけは、route からも読める
+  // domain に渡す接続を作る drizzle()（drizzle-orm/d1 など）だけは、route と page からも読める
   const connects =
     target.pkg?.startsWith("drizzle-orm/") &&
     names.length > 0 &&
     names.every((n) => n === "drizzle");
-  if (from.kind === "route" && !typeOnly && !connects && (isPkg(target, "drizzle-orm") || toDb))
-    return "A route does not touch the database: read through a domain's queries, write through its usecases";
+  if (
+    (from.kind === "route" || from.kind === "page") &&
+    !typeOnly &&
+    !connects &&
+    (isPkg(target, "drizzle-orm") || toDb)
+  )
+    return `A ${from.kind} does not touch the database: read through a domain's queries, write through its usecases`;
   // 表は 1 つのドメインだけが持つ。queries と mutations が触るのは、schema.ts の自分の見出しの下の表だけ
   if ((from.kind === "queries" || from.kind === "mutations") && target.rel === "src/db/schema.ts") {
     const { owners } = worldOf(root);
