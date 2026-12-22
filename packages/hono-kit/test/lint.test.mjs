@@ -1,5 +1,6 @@
 /**
- * lint ルールのテスト。fixtures/app の各ファイルは、わざと違反を書いてある。
+ * lint ルールのテスト。fixtures/app（hnk のルール）と fixtures/domains（presets/domains のルール）の
+ * 各ファイルは、わざと違反を書いてある。
  * 先頭の `// expect: <ルール> | <メッセージの一部>` が、そのファイルに出るべき指摘。
  * メッセージは AI への指示なので、メッセージの一部も固定する。
  * 指摘の数は expect の数と一致する（余計な指摘が出たら落ちる）。expect の無いファイルは 0 件
@@ -13,16 +14,17 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = path.join(here, "fixtures", "app");
+const domainsApp = path.join(here, "fixtures", "domains");
 const oxlint = path.join(here, "..", "node_modules", ".bin", "oxlint");
 
-const run = () => {
+const run = (cwd) => {
   let stdout;
   try {
     stdout = execFileSync(
       oxlint,
       ["-c", ".oxlintrc.json", "--format", "json", "."],
       {
-        cwd: app,
+        cwd,
         encoding: "utf8",
       },
     );
@@ -49,29 +51,35 @@ const expectations = (file) =>
     message: m[2],
   }));
 
-const diagnostics = run();
-const files = walk(path.join(app, "src")).filter((f) => f.endsWith(".ts"));
+const diagnostics = run(app);
 
-for (const file of files) {
-  const rel = path.relative(app, file);
-  const expected = expectations(file);
-  const actual = diagnostics.filter(
-    (d) => path.resolve(app, d.filename) === file,
-  );
+for (const [root, found] of [
+  [app, diagnostics],
+  [domainsApp, run(domainsApp)],
+]) {
+  const files = walk(path.join(root, "src")).filter((f) => /\.tsx?$/.test(f));
+  for (const file of files) {
+    const rel = path.relative(path.dirname(root), file);
+    const expected = expectations(file);
+    const actual = found.filter((d) => path.resolve(root, d.filename) === file);
+    const seen = actual.map((d) => `${d.code}: ${d.message}`).join("\n");
 
-  test(rel, () => {
-    assert.equal(
-      actual.length,
-      expected.length,
-      `指摘の数が違う。出た指摘:\n${actual.map((d) => `${d.code}: ${d.message}`).join("\n")}`,
-    );
-    for (const e of expected) {
-      assert.ok(
-        actual.some((d) => d.code === e.rule && d.message.includes(e.message)),
-        `${e.rule} | ${e.message} が出ていない。出た指摘:\n${actual.map((d) => `${d.code}: ${d.message}`).join("\n")}`,
+    test(rel, () => {
+      assert.equal(
+        actual.length,
+        expected.length,
+        `指摘の数が違う。出た指摘:\n${seen}`,
       );
-    }
-  });
+      for (const e of expected) {
+        assert.ok(
+          actual.some(
+            (d) => d.code === e.rule && d.message.includes(e.message),
+          ),
+          `${e.rule} | ${e.message} が出ていない。出た指摘:\n${seen}`,
+        );
+      }
+    });
+  }
 }
 
 test("hnk の指摘は全部、読む docs のページを添えていて、そのページが在る", () => {

@@ -1,0 +1,9 @@
+{
+  "$schema": "../../../node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "off" },
+  "jsPlugins": ["../../../../../presets/domains/lint/domains.mjs"],
+  "rules": {
+    "domains/imports": "error",
+    "domains/queries-read-only": "error"
+  }
+}

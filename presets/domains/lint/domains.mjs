@@ -13,7 +13,8 @@ const isTest = (rel) => /\.(test|typetest|spec)\.tsx?$/.test(rel);
 
 /**
  * ファイルの種類。domain なら { kind: "index" | "rules" | "queries" | "mutations" | "usecases" | "usecases-shared", domain }、
- * route なら { kind: "route", resource }。どちらでもなければ null
+ * route なら { kind: "route", resource }、複数のドメインにまたがる検索（src/queries）なら { kind: "cross-query" }。
+ * どれでもなければ null
  */
 const kindOf = (rel) => {
   const domain = /^src\/domains\/([^/]+)\/(index|rules|queries|mutations)\.ts$/.exec(rel);
@@ -26,6 +27,7 @@ const kindOf = (rel) => {
     const resource = route[1].split("/").find((s) => !/^\(.*\)$/.test(s));
     return { kind: "route", resource };
   }
+  if (rel.startsWith("src/queries/")) return { kind: "cross-query" };
   return null;
 };
 
@@ -145,6 +147,27 @@ const insideViolation = (from, to, target, typeOnly) => {
   return null;
 };
 
+/** src/queries を読めないファイル。ここに無いもの（routes・pages・cron・main.ts など）はエントリーポイントとして通す */
+const crossQueryReaderViolation = (from, fromRel, typeOnly) => {
+  if (from.domain)
+    return "Only an entry point calls src/queries: a domain decides from its own queries, other domains' index.ts and the conditions of its update";
+  if (/^src\/(db|lib|durable-objects)\//.test(fromRel))
+    return "Only an entry point (a route, a page, a cron) calls src/queries";
+  if (fromRel.startsWith("src/components/") && !typeOnly)
+    return "A component takes the result as props: the entry point calls src/queries, and the component imports only its types";
+  return null;
+};
+
+/** src/queries から読めないもの。db の表はどのドメインのものでも読める */
+const crossQueryViolation = (to, target) => {
+  if (/^src\/(components|pages)\//.test(target.rel ?? ""))
+    return "src/queries only reads: it returns the values, and the entry point hands them to the page";
+  // queries.ts は、SQL の条件の関数を共有するために読める。取得の関数かどうかは import からは区別できない
+  if (to?.domain && to.kind !== "rules" && to.kind !== "queries")
+    return `src/queries reads the tables itself (JOIN), and shares only a domain's rules.ts and the SQL conditions in its queries.ts: import from "#/domains/${to.domain}/rules" or "#/domains/${to.domain}/queries"`;
+  return null;
+};
+
 /** 止める理由。null なら通す */
 const violationOf = (from, fromRel, target, typeOnly, names, root) => {
   const to = target.rel ? kindOf(target.rel) : null;
@@ -174,6 +197,10 @@ const violationOf = (from, fromRel, target, typeOnly, names, root) => {
 
   if (to?.kind === "route" && from.kind !== "route")
     return "Nothing outside src/routes imports a route";
+
+  if (to?.kind === "cross-query" && from.kind !== "cross-query")
+    return crossQueryReaderViolation(from, fromRel, typeOnly);
+  if (from.kind === "cross-query") return crossQueryViolation(to, target);
 
   // route どうし
   if (from.kind === "route" && to?.kind === "route") {
@@ -248,7 +275,58 @@ const domainImports = {
   },
 };
 
+const WRITES = new Set(["insert", "update", "delete"]);
+const WRITE_SQL = /^\s*(insert\s+(or\s+\w+\s+)?into|replace\s+into|update|delete\s+from)\s/i;
+
+/**
+ * src/queries の書き込みを止める。Set や Map の delete と区別するため、
+ * src/db から import した表を渡しているか、db・tx のメソッドのときだけ書き込みとみなす
+ */
+const queriesReadOnly = {
+  create(context) {
+    const file = context.filename;
+    const root = context.cwd;
+    const rel = relativeOf(file, root);
+    if (kindOf(rel)?.kind !== "cross-query" || isTest(rel)) return {};
+
+    const fromDb = new Set();
+    const report = (node) =>
+      context.report({
+        node,
+        message: `${rel} may not write. src/queries only reads: write in the mutations.ts of the domain that owns the table, through its usecase. More: docs/domains.md`,
+      });
+
+    return {
+      Program(program) {
+        for (const node of program.body) {
+          if (node.type !== "ImportDeclaration") continue;
+          if (!targetOf(node.source.value, file, root).rel?.startsWith("src/db/")) continue;
+          for (const s of node.specifiers) fromDb.add(s.local.name);
+        }
+      },
+      CallExpression(node) {
+        const { callee } = node;
+        if (callee.type !== "MemberExpression" || !WRITES.has(callee.property.name)) return;
+        const receiver = callee.object;
+        const arg = node.arguments[0];
+        // import * as schema の schema.book も表
+        const table = arg?.type === "MemberExpression" ? arg.object : arg;
+        if (
+          (receiver.type === "Identifier" && /^(db|tx)$/.test(receiver.name)) ||
+          (table?.type === "Identifier" && fromDb.has(table.name))
+        )
+          report(callee.property);
+      },
+      TaggedTemplateExpression(node) {
+        if (node.tag.type === "Identifier" && node.tag.name === "sql") {
+          if (WRITE_SQL.test(node.quasi.quasis[0].value.raw)) report(node);
+        }
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "domains" },
-  rules: { imports: domainImports },
+  rules: { imports: domainImports, "queries-read-only": queriesReadOnly },
 };

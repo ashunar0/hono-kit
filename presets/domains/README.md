@@ -1,6 +1,6 @@
 # domains preset
 
-Rules for where business logic goes (`src/domains/<noun>/`), with an oxlint plugin that stops imports breaking them. Not part of hono-kit and not published to npm: a project copies these files and owns them.
+Rules for where business logic goes (`src/domains/<noun>/`, and `src/queries/` for a search across domains), with an oxlint plugin that stops code breaking them. Not part of hono-kit and not published to npm: a project copies these files and owns them.
 
 ## Copy
 
@@ -14,7 +14,8 @@ cp -r presets/domains/docs presets/domains/lint <your-app>/
 {
   "rules": {
     "typescript/no-floating-promises": ["error", { "checkThenables": true }],
-    "domains/imports": "error"
+    "domains/imports": "error",
+    "domains/queries-read-only": "error"
   },
   "jsPlugins": ["./lint/domains.mjs"]
 }
