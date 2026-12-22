@@ -34,7 +34,7 @@
     "prepack": "pnpm build"
   },
   "dependencies": {
-    "vite-plugin-hono-jsx": "^0.1.0"
+    "vite-plugin-hono-jsx": "^0.1.1"
   },
   "peerDependencies": {
     "hono": "^5.0.0",

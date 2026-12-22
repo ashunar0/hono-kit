@@ -5,5 +5,4 @@ allowBuilds:
   esbuild: true
   workerd: true
 minimumReleaseAgeExclude:
-  - vite-plugin-hono-jsx@0.1.0
   - hono@5.0.0
