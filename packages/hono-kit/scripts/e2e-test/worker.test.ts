@@ -104,3 +104,19 @@ it("crons: runs every cron whose schedule is the controller's, with now the sche
     'No cron in src/crons has the schedule "0 9 * * *"',
   );
 });
+
+it("makeDeps: waitUntil is the event's own in scheduled too", async () => {
+  const kept: Promise<unknown>[] = [];
+  const worker = createWorker({
+    makeDeps: (bindings, { waitUntil }) => {
+      waitUntil(Promise.resolve("sent"));
+      return makeDeps(bindings);
+    },
+    fetch: buildApp().fetch,
+    scheduled: async () => {},
+  });
+
+  await worker.scheduled!(controller("0 8 * * *"), env, { ...ctx, waitUntil: (work: Promise<unknown>) => void kept.push(work) } as ExecutionContext);
+
+  expect(await Promise.all(kept)).toEqual(["sent"]);
+});

@@ -40,13 +40,28 @@ Work done after the response, from a queue, and tried again when it fails (a not
   ```ts
   export default {
     ...createWorker({ makeDeps, fetch: buildApp().fetch, crons }),
-    queue: cloudflareConsumer(jobs, (env: Env, _ctx, { now }) => ({ deps: makeDeps(env), now })),
+    queue: cloudflareConsumer(jobs, (env: Env, ctx, { now }) => ({ deps: makeDeps(env, ctx), now })),
   };
   ```
   Add the queue to `wrangler.jsonc` and `env.d.ts`: `"queues": { "producers": [{ "binding": "JOBS", "queue": "<name>" }], "consumers": [{ "queue": "<name>", "max_retries": 3 }] }`. `hnk prepare` stops when no consumer has `max_retries` of 3 or more. `build.watch_dir` in `wrangler.jsonc` needs `src/jobs` in it, or a job added while `wrangler dev` runs is not listed
 - Node: in `src/main.ts`, `export const jobQueue = sqliteQueue(process.env.JOBS_DB ?? "jobs.db")`, passed to `makeDeps` as `queue`. In `src/server.ts`, `const stopJobs = jobQueue.start(jobs, ({ now }) => ({ deps: makeDeps(), now }))`, and `await stopJobs()` on shutdown. Set `JOBS_DB` to `:memory:` in `vitest.config.ts`
 - Type it as `Queue` in deps (`queue: cloudflareQueue(env.JOBS) as Queue`), so a test can pass `memoryQueue()` instead and read `queue.sent`. Test the work itself with `job.run(body, { deps, now })`
 - A job may run twice (queues deliver at least once). When that would do harm, check in `run` whether it is done
+
+## After the response, without a queue
+
+`makeDeps(env, ctx)` receives `ctx.waitUntil` (`DepsContext` from `hono-kit`), for work the client should not wait for and nobody misses when it is lost (a live update to open pages). Work that must happen goes in `src/jobs` above: `waitUntil` does not try again.
+
+```ts
+export const makeDeps = (env: Env, ctx: DepsContext) => ({
+  db: wireDb(env.DB),
+  sessionUser,
+  realtime: makeRealtime(env.ROOMS, ctx.waitUntil),
+});
+```
+
+- Give the function to what sends, and let it decide (`publish` calls `waitUntil(send(...))` and returns nothing), so handlers do not see it
+- It works the same in crons and queues. Without a Worker's context (Node, `app.request` in a test) the work simply runs, and a failure is logged. A test that looks at its result passes a `waitUntil` that collects the promises, and awaits them
 
 ## queue
 
@@ -82,11 +97,12 @@ A failure that belongs to the entry point, not to a thing (a webhook signature t
 
 ## Replacing external services in tests
 
-`buildApp` takes `makeDeps` as an argument. For parts you want to replace, make it `makeDeps(env, overrides?)`: production passes nothing (a dummy or the real thing), tests pass a stand-in.
+`buildApp` takes `makeDeps` as an argument. For parts you want to replace, give it a third argument, `overrides`: production passes nothing (a dummy or the real thing), tests pass a stand-in.
 
 ```ts
 export const makeDeps = (
   env: Env,
+  ctx: DepsContext,
   overrides: { invitationMailer?: Mailer } = {},
 ) => {
   /* ... */
@@ -94,8 +110,8 @@ export const makeDeps = (
 
 // test
 const outbox: Mail[] = [];
-const app = buildApp((env) =>
-  makeDeps(env, { invitationMailer: dummy(outbox) }),
+const app = buildApp((env, ctx) =>
+  makeDeps(env, ctx, { invitationMailer: dummy(outbox) }),
 );
 ```
 

@@ -1,4 +1,4 @@
-import type { RegisteredDeps, RegisteredEnv } from "./register.js";
+import type { DepsContext, RegisteredDeps, RegisteredEnv } from "./register.js";
 import { logUnhandled } from "./log.js";
 import type { Result } from "./result.js";
 import type { Cron, CronContext, QueueContext } from "./entry.js";
@@ -50,7 +50,7 @@ const missingDeps = () =>
  *   retries only that message, and the rest of the batch continues
  */
 export const createWorker = <Body = never>(options: {
-  makeDeps?: (env: Bindings) => RegisteredDeps;
+  makeDeps?: (env: Bindings, ctx: DepsContext) => RegisteredDeps;
   fetch: (
     request: Request,
     env: Bindings,
@@ -63,13 +63,14 @@ export const createWorker = <Body = never>(options: {
   ) => Promise<Result<unknown, string>>;
 }): ExportedHandler<Bindings, Body> => {
   const { makeDeps, fetch, crons, scheduled, queue } = options;
-  const depsOf = (env: Bindings) => makeDeps?.(env) ?? missingDeps();
+  const depsOf = (env: Bindings, ctx: ExecutionContext) =>
+    makeDeps?.(env, { waitUntil: (work) => ctx.waitUntil(work) }) ?? missingDeps();
 
   return {
     fetch,
     ...((crons || scheduled) && {
       async scheduled(controller, env, ctx) {
-        const deps = depsOf(env);
+        const deps = depsOf(env, ctx);
         const now = new Date(controller.scheduledTime);
         if (scheduled) await scheduled({ deps, now, controller, env, ctx });
         if (!crons) return;
@@ -87,7 +88,7 @@ export const createWorker = <Body = never>(options: {
     }),
     ...(queue && {
       async queue(batch, env, ctx) {
-        const deps = depsOf(env);
+        const deps = depsOf(env, ctx);
 
         for (const message of batch.messages) {
           try {

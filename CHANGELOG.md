@@ -19,9 +19,12 @@ What changed in each version of hono-kit, and how to rewrite an app for what bre
 - The function given to `errorPage` receives `c` too, with the failure's status already set, and may return a `Response`: `c.render(<ErrorPage />, { title })` draws the error page inside the app's layout
 - `openapiDocument` takes `toStandardJsonSchema`, for a library whose schemas cannot produce JSON Schema themselves. With valibot, pass the one of `@valibot/to-json-schema` and declare endpoints with the schemas as they are, instead of wrapping each one. It reaches the schemas inside `pageQuerySchema` and `pageResponseSchema` too
 - `openapiDocument` takes `components: { schemas }`, to list schemas by name in the document
+- `makeDeps` receives a second argument, `ctx` (`DepsContext`), with `waitUntil`: a part of deps can send something after the response. It is passed for HTTP, crons and queues alike. On Node, and with `app.request` in a test, the work simply runs, and a failure is logged
+- `mapOk(result, change)`: turns the value of an ok into the response and leaves an err as it is, instead of `result.ok ? ok(change(result.value)) : result`
 
 ### Changed
 
+- **Breaking for apps that gave `makeDeps` a second argument of their own**, as the docs showed with `overrides`: the second argument is now `ctx`. Move `overrides` to the third (`makeDeps(env, ctx, overrides)`), and in tests write `buildApp((env, ctx) => makeDeps(env, ctx, { ... }))`. A `makeDeps(env)` needs no change
 - A failed input is turned into `VALIDATION_ERROR` in `onError`. Hono's `defineHandler` hands what a middleware throws to `onError` where it is thrown, so the wrapper that caught it around the endpoint (`around`, `asValidationError`) is gone. Answers do not change
 - `err(...)` keeps a code as its literal (`err(NotFound.code)` is an err of `"NOT_FOUND"`, not of `string`)
 - Lint `route-exports-endpoints` takes `createHandler` too, and checks `src/pages/**/index.tsx` as well. `route-replies-through-reply` no longer looks at files that use only `createHandler`
@@ -32,6 +35,7 @@ What changed in each version of hono-kit, and how to rewrite an app for what bre
 
 ### Changed (template)
 
+- `appAs` in `test/fixtures.ts` (workers) passes on every argument of `makeDeps`, so adding `ctx` to it does not break the tests
 - `src/pages.gen.ts` is in `.gitignore`, and `wrangler dev` writes again when `src/pages` changes. In an existing app, add `src/pages.gen.ts` to `.gitignore` and `"src/pages"` to `watch_dir` in `build` of `wrangler.jsonc`
 
 ## 0.20.0

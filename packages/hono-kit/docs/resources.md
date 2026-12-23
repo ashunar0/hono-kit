@@ -14,10 +14,7 @@ export const GET = createHandler(
     failures: [NotFound],
   },
   async (c, { param }) => {
-    const result = await findInvoice(c.var.deps.db, param.id);
-    if (!result.ok) return result;
-
-    return ok(invoiceResponse(result.value));
+    return mapOk(await findInvoice(c.var.deps.db, param.id), invoiceResponse);
   },
 );
 ```
@@ -30,7 +27,7 @@ export const GET = createHandler(
 - `response`: the success, sent as 200 JSON. It makes the handler an API: the handler returns a `Result` and nothing else (the type stops a `Response`)
 - `failures`: the failures the handler may return in `err`, besides those of the guards (`Unauthorized` for `requireAuth`). Only with `response`
 
-`c` is typed with the app's Env (`c.var.deps`, `c.get("now")`), what the guards set (`c.var.currentUser`) and the input. What the handler returns becomes the response: `ok(body)` is checked with `response` and sent as 200 JSON, `err(code)` (or a `Result` from a function, returned as it is) as JSON with the status of the failure's kind. An `err` whose code is not in `failures` or a guard's is a type error. `hc` and the OpenAPI document see the same success and failures, each code with its status. A handler without `response` is a page ([pages.md](pages.md)): it returns a `Response`, and its failures are shown on the app's error page.
+`c` is typed with the app's Env (`c.var.deps`, `c.get("now")`), what the guards set (`c.var.currentUser`) and the input. What the handler returns becomes the response: `ok(body)` is checked with `response` and sent as 200 JSON, `err(code)` (or a `Result` from a function, returned as it is) as JSON with the status of the failure's kind. `mapOk(result, change)` turns the value of an ok into the response and leaves an err as it is. An `err` whose code is not in `failures` or a guard's is a type error. `hc` and the OpenAPI document see the same success and failures, each code with its status. A handler without `response` is a page ([pages.md](pages.md)): it returns a `Response`, and its failures are shown on the app's error page.
 
 What an API answers is fixed by its declaration, not by `Accept`. To send a file (an R2 object) or to send people elsewhere, write a handler without `response` and return a `Response` (`c.body(...)`, `c.redirect(...)`).
 

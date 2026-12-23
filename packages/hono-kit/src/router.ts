@@ -25,6 +25,7 @@ import type { CreatedHandler, DeclarationOfHandler } from "./handler.js";
 import { NotFound } from "./failures.js";
 import type { RedirectResponse } from "./redirect.js";
 import type {
+  DepsContext,
   RegisteredBindings,
   RegisteredDeps,
   RegisteredEnv,
@@ -63,7 +64,7 @@ export const requireJsonBody: MiddlewareHandler = async (c, next) => {
  */
 export const createApp = (
   options: {
-    makeDeps?: (env: RegisteredBindings) => RegisteredDeps;
+    makeDeps?: (env: RegisteredBindings, ctx: DepsContext) => RegisteredDeps;
     clock?: () => Date;
   } = {},
 ): Hono<RegisteredEnv> => {

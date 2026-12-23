@@ -13,11 +13,12 @@
  * - redirect.ts: redirect responses (redirect) and which locations they may go to
  * - page-schema.ts: HTTP input/output shapes for list pagination
  */
-export { err, ok, type Result } from "./result.js";
+export { err, mapOk, ok, type Result } from "./result.js";
 export type { Cursor, Page, PageQuery } from "./page.js";
 
 export type {
   ClockVariables,
+  DepsContext,
   DepsVariables,
   Register,
   RegisteredEnv,

@@ -6,7 +6,7 @@
 export interface Register {}
 
 type MakeDeps = Register extends {
-  makeDeps: infer M extends (env: never) => unknown;
+  makeDeps: infer M extends (env: never, ctx: never) => unknown;
 }
   ? M
   : (env: object) => Record<string, never>;
@@ -20,6 +20,13 @@ export type RegisteredDeps = ReturnType<MakeDeps>;
 export type RegisteredBindings = Parameters<MakeDeps> extends [infer Bindings, ...unknown[]]
   ? Bindings
   : object;
+
+/**
+ * What makeDeps receives after the bindings: work that goes on after the response (`ctx.waitUntil(send())`).
+ * On Workers it is the event's own. Elsewhere (Node, `app.request` in a test) nothing has to be kept alive,
+ * so the work simply runs, and a failure is logged
+ */
+export type DepsContext = { waitUntil: (work: Promise<unknown>) => void };
 
 /**
  * What provideDeps puts in Hono's context: `c.var.deps`, in handlers and in middleware alike.

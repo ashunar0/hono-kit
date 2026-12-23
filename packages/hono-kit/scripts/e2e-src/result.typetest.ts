@@ -2,7 +2,7 @@
  * ok の型。型引数に const を付けると、戻り値の型を書かない関数の配列が readonly になり、応答の形と合わなくなる（下の found）。
  * リテラルを保つのは、handler の中で直接返すときと、as const を書いたとき
  */
-import { allowAnonymous, createHandler, err, ok, type Result } from "hono-kit";
+import { allowAnonymous, createHandler, err, mapOk, NotFound, ok, type Result } from "hono-kit";
 import { z } from "zod";
 
 const done = z.object({ ok: z.literal(true) });
@@ -31,3 +31,23 @@ createHandler(
   { auth: allowAnonymous, response: list, failures: [{ code: "EMPTY", kind: "notFound", message: "Empty" }] },
   async () => found("a"),
 );
+
+// mapOk: 成功の値だけを変え、失敗はそのまま。宣言していない失敗は、mapOk を通しても返せない
+const item = (id: string) => ({ items: [{ id }] });
+const lookUp = async (id: string) => (id === "" ? err(NotFound.code) : ok(id));
+createHandler({ auth: allowAnonymous, response: list, failures: [NotFound] }, async () => mapOk(await lookUp("a"), item));
+createHandler(
+  { auth: allowAnonymous, response: list },
+  // @ts-expect-error NOT_FOUND を failures に書いていない
+  async () => mapOk(await lookUp("a"), item),
+);
+// 失敗のない Result は、failures がなくても返せる
+createHandler({ auth: allowAnonymous, response: list }, () => mapOk(ok("a"), item));
+mapOk(err("EMPTY") as Result<string, "EMPTY">, (id) => id.length) satisfies Result<number, "EMPTY">;
+// 2 つの処理の失敗を合わせた Result は、err が 2 つある union になる
+const either = async (id: string) => {
+  const first: Result<string, "NOT_FOUND"> = await Promise.resolve(id === "" ? err("NOT_FOUND") : ok(id));
+  if (!first.ok) return first;
+  return first.value === "x" ? err("EMPTY") : ok(first.value);
+};
+export const joined = async () => mapOk(await either("a"), item) satisfies Result<{ items: { id: string }[] }, "NOT_FOUND" | "EMPTY">;

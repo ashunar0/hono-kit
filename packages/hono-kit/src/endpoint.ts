@@ -17,6 +17,7 @@ import {
   type HttpError,
   type ToHttpError,
 } from "./failure.js";
+import { logUnhandled } from "./log.js";
 import { type FileBody, type FileResponse, isFile } from "./file.js";
 import {
   allowedLocation,
@@ -25,6 +26,7 @@ import {
   type RedirectResponse,
 } from "./redirect.js";
 import type {
+  DepsContext,
   DepsVariables,
   RegisteredDeps,
   RegisteredEnv,
@@ -50,6 +52,21 @@ import {
 
 // ---- Dependencies ----
 
+/** The request's waitUntil, for makeDeps */
+const depsContextOf = (c: Context): DepsContext => {
+  let ctx: DepsContext;
+  try {
+    ctx = c.executionCtx;
+  } catch {
+    // Hono throws when the request came without one: on Node, and app.request in a test
+    return {
+      waitUntil: (work) =>
+        void work.catch((error) => logUnhandled({ waitUntil: c.req.path }, error)),
+    };
+  }
+  return { waitUntil: (work) => ctx.waitUntil(work) };
+};
+
 /**
  * Middleware that builds deps per request and puts them in Hono's context: `app.use("*", provideDeps(makeDeps))`,
  * then `c.var.deps` in handlers and in the middleware after it.
@@ -59,13 +76,13 @@ import {
  * It is optional: an app that imports what it uses needs no deps
  */
 export const provideDeps = (
-  makeDeps: (env: RegisteredEnv["Bindings"]) => RegisteredDeps,
+  makeDeps: (env: RegisteredEnv["Bindings"], ctx: DepsContext) => RegisteredDeps,
 ) =>
   createMiddleware<{
     Bindings: RegisteredEnv["Bindings"];
     Variables: DepsVariables;
   }>(async (c, next) => {
-    c.set("deps", makeDeps(c.env));
+    c.set("deps", makeDeps(c.env, depsContextOf(c)));
     await next();
   });
 

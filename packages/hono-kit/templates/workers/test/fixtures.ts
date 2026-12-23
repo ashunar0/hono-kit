@@ -23,7 +23,7 @@ export const someone = (): SessionUser => {
  */
 export const appAs = (user: SessionUser | null, at?: Date) =>
   buildApp(
-    (env) => ({ ...makeDeps(env), sessionUser: () => Promise.resolve(user) }),
+    (...args) => ({ ...makeDeps(...args), sessionUser: () => Promise.resolve(user) }),
     at ? () => at : undefined,
   );
 
