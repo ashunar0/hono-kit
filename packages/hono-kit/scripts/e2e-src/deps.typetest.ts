@@ -1,6 +1,6 @@
 import { createEndpoint, type DepsVariables } from "hono-kit";
 import { z } from "zod";
-import { createMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 import type { Db } from "./db/index";
 import { allowAnonymous } from "hono-kit";
 
@@ -17,7 +17,7 @@ export const handler = createEndpoint(
 );
 
 // middleware も同じ c.var.deps を読める（認証の middleware が db を自分で作らなくていい）
-export const readsDeps = createMiddleware<{ Variables: DepsVariables }>(async (c, next) => {
+export const readsDeps = defineMiddleware<{ Variables: DepsVariables }>(async (c, next) => {
   c.var.deps.db satisfies Db;
   await next();
 });

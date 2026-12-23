@@ -30,7 +30,7 @@ export type DepsContext = { waitUntil: (work: Promise<unknown>) => void };
 
 /**
  * What provideDeps puts in Hono's context: `c.var.deps`, in handlers and in middleware alike.
- * A middleware written with `createMiddleware<{ Variables: DepsVariables }>` reads it too
+ * A middleware written with `defineMiddleware<{ Variables: DepsVariables }>` reads it too
  */
 export type DepsVariables = { deps: RegisteredDeps };
 

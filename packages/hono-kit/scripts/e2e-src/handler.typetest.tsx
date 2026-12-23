@@ -17,7 +17,7 @@ import {
   requireSameOrigin,
   type CurrentUser,
 } from "hono-kit";
-import { createMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 import { z } from "zod";
 
 const ticket = z.object({ id: z.string() });
@@ -103,7 +103,7 @@ createHandler(
 // @ts-expect-error auth は必須
 createHandler({}, async (c) => c.body(null));
 
-const tracing = createMiddleware<{ Variables: { traceId: string } }>(async (_c, next) => next());
+const tracing = defineMiddleware<{ Variables: { traceId: string } }>(async (_c, next) => next());
 createHandler(
   // @ts-expect-error currentUser を決めない middleware は auth にならない
   { auth: tracing },
@@ -113,7 +113,7 @@ createHandler(
 // middleware の guard の失敗は、自動で宣言に足されて err に入れられる。middleware の Env も c に付く
 const requireAdmin = guard(
   [Forbidden],
-  createMiddleware<{ Variables: { role: "admin" } }>(async (c, next) => {
+  defineMiddleware<{ Variables: { role: "admin" } }>(async (c, next) => {
     c.set("role", "admin");
     await next();
   }),
@@ -167,6 +167,6 @@ createHandler(
 createHandler({ auth: [] }, async (c) => c.body(null));
 createHandler(
   // @ts-expect-error 型のない middleware が混ざると、c.var がすべて any になる
-  { auth: [createMiddleware(async (_c, next) => next()), requireAuth] },
+  { auth: [defineMiddleware(async (_c, next) => next()), requireAuth] },
   async (c) => c.body(null),
 );

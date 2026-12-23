@@ -11,7 +11,7 @@ import {
   type UserId,
 } from "hono-kit";
 import { z } from "zod";
-import { createMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 
 const ok = z.object({ ok: z.literal(true) });
 const app = createApp();
@@ -78,7 +78,7 @@ export const noAuth = createEndpoint(
 );
 
 // auth は currentUser を置くもの。何かを読み込むだけで誰も弾かない middleware は、auth には書けない
-const loadsSession = createMiddleware<{ Variables: { session: string } }>(async (c, next) => {
+const loadsSession = defineMiddleware<{ Variables: { session: string } }>(async (c, next) => {
   c.set("session", "s");
   await next();
 });
@@ -88,8 +88,8 @@ export const authWithoutCurrentUser = createEndpoint(
   async (_c, reply) => reply.success({ ok: true }),
 );
 
-// 型引数の無い createMiddleware は Env が any。currentUser を置くように見えてしまうので、auth には書けない
-const untyped = createMiddleware(async (_c, next) => {
+// 型引数の無い defineMiddleware は Env が any。currentUser を置くように見えてしまうので、auth には書けない
+const untyped = defineMiddleware(async (_c, next) => {
   await next();
 });
 export const authUntyped = createEndpoint(
@@ -109,7 +109,7 @@ export const anonymous = createEndpoint(
 );
 
 // auth の後に middleware を足しても、両方が入れたものを handler が読める
-const withTraceId = createMiddleware<{ Variables: { traceId: string } }>(async (c, next) => {
+const withTraceId = defineMiddleware<{ Variables: { traceId: string } }>(async (c, next) => {
   c.set("traceId", "t");
   await next();
 });
@@ -147,7 +147,7 @@ ownedBy({ id: userId("alice"), name: "Alice", email: "alice@example.com" });
 
 // アプリが書く guard も、getCurrentUser で本物のセッションから CurrentUser を得る
 // （サインインしていれば置き、していなくても通す。公開のページで自分の分を少し多く見せる）
-const viewer = createMiddleware<{ Variables: { currentUser: CurrentUser | null } & DepsVariables }>(
+const viewer = defineMiddleware<{ Variables: { currentUser: CurrentUser | null } & DepsVariables }>(
   async (c, next) => {
     c.set("currentUser", await getCurrentUser(c));
     await next();

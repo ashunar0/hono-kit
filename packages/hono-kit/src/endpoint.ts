@@ -1,5 +1,5 @@
 import type { Context, MiddlewareHandler, TypedResponse } from "hono";
-import { createMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 import { routePath } from "hono/route";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { JSONParsed } from "hono/utils/types";
@@ -78,7 +78,7 @@ const depsContextOf = (c: Context): DepsContext => {
 export const provideDeps = (
   makeDeps: (env: RegisteredEnv["Bindings"], ctx: DepsContext) => RegisteredDeps,
 ) =>
-  createMiddleware<{
+  defineMiddleware<{
     Bindings: RegisteredEnv["Bindings"];
     Variables: DepsVariables;
   }>(async (c, next) => {

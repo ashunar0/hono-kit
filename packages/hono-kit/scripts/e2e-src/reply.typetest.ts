@@ -1,5 +1,5 @@
 import { createEndpoint, err, errorResponses, guard, NotFound, type Result } from "hono-kit";
-import { createMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 import { z } from "zod";
 import { allowAnonymous } from "hono-kit";
 
@@ -94,7 +94,7 @@ const Busy = { code: "BUSY", kind: "conflict", message: "Busy" } as const;
 const Taken = { code: "TAKEN", kind: "conflict", message: "Taken" } as const;
 const busyGuard = guard(
   [Busy],
-  createMiddleware<{ Variables: { traceId: string } }>(async (_c, next) => next()),
+  defineMiddleware<{ Variables: { traceId: string } }>(async (_c, next) => next()),
 );
 
 // guard の失敗と handler の失敗が同じ status（どちらも 409）でも、handler は自分の失敗を返せる

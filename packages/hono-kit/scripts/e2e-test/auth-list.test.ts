@@ -10,7 +10,7 @@ import {
   requireSameOrigin,
 } from "hono-kit";
 import { openapiDocument } from "hono-kit/openapi";
-import { createMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { makeDeps } from "#/main";
@@ -59,7 +59,7 @@ it("auth: a list runs in the order written, and stops at the first that turns aw
   const step = (name: string, pass = true) =>
     guard(
       [NotFound],
-      createMiddleware<{ Variables: {} }>(async (c, next) => {
+      defineMiddleware<{ Variables: {} }>(async (c, next) => {
         ran.push(name);
         if (!pass) return c.json({}, 404);
         await next();

@@ -168,7 +168,7 @@ export const registerEndpoint = <
   );
 };
 
-/** The Env a middleware was given. `any` when it was not typed (`createMiddleware(async (c, next) => ...)` with no type argument) */
+/** The Env a middleware was given. `any` when it was not typed (`defineMiddleware(async (c, next) => ...)` with no type argument) */
 type EnvOf<M> = M extends MiddlewareHandler<infer E, any, any, any> ? E : never;
 
 /** The Env of auth. For a list, the union of its guards' */
@@ -234,14 +234,14 @@ export type AuthSetsCurrentUser<D> = D extends { auth: infer A }
   ? IsAny<EnvOfAuth<A>> extends true
     ? {
         readonly auth: {
-          readonly "auth's Env is any": "give it one, e.g. createMiddleware<{ Variables: { currentUser: CurrentUser } }>(...)";
+          readonly "auth's Env is any": "give it one, e.g. defineMiddleware<{ Variables: { currentUser: CurrentUser } }>(...)";
         };
       }
     : // In a list, one that sets it is enough
       [Extract<EnvOfAuth<A>, { Variables: { currentUser: unknown } }>] extends [never]
       ? {
           readonly auth: {
-            readonly "auth must set currentUser": "a guard sets who is signed in: createMiddleware<{ Variables: { currentUser: CurrentUser } }>(...), or currentUser: null for anyone";
+            readonly "auth must set currentUser": "a guard sets who is signed in: defineMiddleware<{ Variables: { currentUser: CurrentUser } }>(...), or currentUser: null for anyone";
           };
         }
       : unknown

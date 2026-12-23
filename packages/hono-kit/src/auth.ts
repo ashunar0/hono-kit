@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import { createMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 import { guard } from "./endpoint.js";
 import { fail } from "./failure.js";
 import { Forbidden, Unauthorized } from "./failures.js";
@@ -78,7 +78,7 @@ export const getCurrentUser = async (c: {
  */
 export const requireAuth = guard(
   [Unauthorized],
-  createMiddleware<{ Variables: { currentUser: CurrentUser } & DepsVariables }>(
+  defineMiddleware<{ Variables: { currentUser: CurrentUser } & DepsVariables }>(
     async (c, next) => {
       const user = await getCurrentUser(c);
       if (user === null) throw fail(Unauthorized);
@@ -94,7 +94,7 @@ export const requireAuth = guard(
  * For a page anyone may see that shows a little more to a signed-in user (and for its layout, which reads c.var.currentUser).
  * An endpoint that never looks at currentUser takes allowAnonymous instead, so the session is not read for nothing
  */
-export const optionalAuth = createMiddleware<{
+export const optionalAuth = defineMiddleware<{
   Variables: { currentUser: CurrentUser | null } & DepsVariables;
 }>(async (c, next) => {
   c.set("currentUser", await getCurrentUser(c));
@@ -111,7 +111,7 @@ export const optionalAuth = createMiddleware<{
 export const requireSameOrigin = (site: (env: RegisteredBindings) => string) =>
   guard(
     [Forbidden],
-    createMiddleware<{ Variables: {} }>(async (c, next) => {
+    defineMiddleware<{ Variables: {} }>(async (c, next) => {
       if (c.req.header("Origin") !== new URL(site(c.env as RegisteredBindings)).origin)
         throw fail(Forbidden);
       await next();
@@ -140,7 +140,7 @@ export const setCurrentUserForNotFound = async (c: Context): Promise<void> => {
  * Says explicitly that no auth is required: `auth: allowAnonymous`. Lets everyone through, and currentUser is null.
  * grep it to list every endpoint anyone may call
  */
-export const allowAnonymous = createMiddleware<{
+export const allowAnonymous = defineMiddleware<{
   Variables: { currentUser: null };
 }>(async (c, next) => {
   c.set("currentUser", null);
