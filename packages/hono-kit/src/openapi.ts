@@ -8,12 +8,22 @@ import { type FileResponse, isFile } from "./file.js";
 import { isRedirect, type RedirectResponse } from "./redirect.js";
 import { ROUTE } from "./router.js";
 import type { AnySchema, ResponseEntry, RouteConfig } from "./route-types.js";
-import { toJsonSchema } from "./standard-schema.js";
+import { toJsonSchema, type ToStandardJsonSchema } from "./standard-schema.js";
 
 const TARGET = "draft-2020-12";
 
-/** Options for building the document. libraryOptions are passed through to the schema library as is */
-export type OpenapiOptions = { libraryOptions?: Record<string, unknown> };
+/** Options for building the document */
+export type OpenapiOptions = {
+  /** Passed through to the schema library as is */
+  libraryOptions?: Record<string, unknown>;
+  /**
+   * For a library whose schemas cannot produce JSON Schema themselves. With valibot, pass
+   * `toStandardJsonSchema` from `@valibot/to-json-schema`, and declare endpoints with the schemas as they are
+   */
+  toStandardJsonSchema?: ToStandardJsonSchema;
+  /** Schemas to list in `components.schemas` by name, as the output side: types the client wants by name, or that no endpoint returns (WebSocket messages) */
+  components?: { schemas: Record<string, AnySchema> };
+};
 
 type Io = "input" | "output";
 
@@ -22,6 +32,7 @@ const jsonSchemaOf = (schema: AnySchema, io: Io, options: OpenapiOptions) =>
   toJsonSchema(schema, io, {
     target: TARGET,
     libraryOptions: { unrepresentable: "any", ...options.libraryOptions },
+    toStandardJsonSchema: options.toStandardJsonSchema,
   });
 
 /** `/users/:id` → `/users/{id}` */
@@ -137,5 +148,19 @@ export const openapiDocument = (
     );
   }
 
-  return { openapi: "3.1.0", info, paths };
+  return {
+    openapi: "3.1.0",
+    info,
+    paths,
+    ...(options.components && {
+      components: {
+        schemas: Object.fromEntries(
+          Object.entries(options.components.schemas).map(([name, schema]) => [
+            name,
+            jsonSchemaOf(schema, "output", options),
+          ]),
+        ),
+      },
+    }),
+  };
 };

@@ -55,6 +55,22 @@ For a queue whose messages the app does not write itself. For the app's own work
 - Taking messages off: a job passed as `createWorker({ queue })`. It receives `{ deps, now, body }`, and on Workers the `message` (`attempts`, `id`), its `batch`, `env` and `ctx` too (with several queues, tell them apart by `batch.queue`); `now` is when the message was put on the queue. Return a `Result`: ok acks, err retries
 - Return err only for a failure that may go away when tried again. A failure that will not go away ends with ok, and leaves a record that the message was given up
 
+## WebSocket (Workers)
+
+The connections live in a Durable Object, one per room (a workspace, a document). hono-kit has nothing for it, and needs nothing:
+
+- **Connecting** is an endpoint without `response`, which returns the Durable Object's 101 as it is. Guards work as usual (a failure is sent before the upgrade), and it is not in the OpenAPI document:
+  ```ts
+  export const GET = createHandler({ auth: requireRoomMember, param: z.object({ roomId: z.string() }) }, (c) => {
+    if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.body(null, 426);
+    return c.var.deps.realtime.connect(c.var.member);
+  });
+  ```
+- **Check `Origin` in the guard**, before reading the session. CORS does not cover WebSocket, so a page of another site can connect with the user's cookies. `auth` runs before `middleware`, so it goes in the same guard as the membership
+- **Sending** is an outside service like a mailer: put it in deps (`realtime: makeRealtime(env.ROOMS)`), call it after the write has succeeded, and log a failure instead of failing the request. Tests pass one that collects what was sent
+- Connect with a request of your own (`stub.fetch("https://rooms/", { headers })`), not the browser's: its cookies and any header it made up do not reach the Durable Object
+- In the Durable Object, use `ctx.acceptWebSocket(server, [memberId])` and find the connections with `ctx.getWebSockets(memberId)`, never a field: fields are lost when it hibernates
+
 ## mailer / gateway
 
 - A failure of an outside service is a `Failure` with `kind: "upstream"` (502)

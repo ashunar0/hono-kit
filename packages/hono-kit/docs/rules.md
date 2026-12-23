@@ -31,9 +31,27 @@ The rules every file keeps. Lint stops most of them; the rest are here.
 - **Input validation (400)**: hono-kit answers it before the handler, as `VALIDATION_ERROR` with every field that was wrong and all its reasons in `details`, by field name (`{ amount: ["Too small"], "items.0.name": ["Required"] }`, as in Laravel or Rails). A form shows `details.<field>` next to the field. A problem with the input as a whole (not JSON, not an object) is the `message`, with `details: {}`
 - **Check order**: the guard (401 signed out → 403 a role that may not) → input validation 400 (schema) → NOT_FOUND → FORBIDDEN (a permission that needs the row) → unprocessable → conflict. The guard's 403 does not depend on the ID, so it reveals nothing
 - **IDs**: `as …Id` is written only in the file that declares that `…Id` (its maker, `invoiceId(value)`). Everywhere else calls the maker (`hnk/no-id-cast`). `UserId` and its maker `userId(value)` come from `hono-kit`
-- **Unique constraints**: the table's `uniqueIndex` decides, never a check you wrote first (two requests can interleave). Wrap the `insert` / `update` in `try/catch`; `uniqueViolationOf(error)` from `hono-kit/sqlite` returns the column it hit (`"members.email"`) or null. Turn each column into its own conflict `Failure`, and rethrow on null. So every column the docs call unique gets its own `uniqueIndex`
+- **Unique constraints**: the table's `uniqueIndex` decides, never a check you wrote first (two requests can interleave). Wrap the `insert` / `update` in `try/catch`; `uniqueViolationOf(error)` from `hono-kit/sqlite` returns the column it hit (`"members.email"`) or null. An index over several columns gives them all, in the order of the index: `"channels.workspace_id, channels.name"`. Turn each column into its own conflict `Failure`, and rethrow on null. So every column the docs call unique gets its own `uniqueIndex`
 - **Edits that must not overwrite another's**: when two people (or two devices) may edit the same row, give the table `version: integer("version").notNull()` (1 on insert) and return it in the GET. The client sends back the `version` it read with the update, and the handler writes with `updateWithVersion(db, table, { id, version }, values)` from `hono-kit/sqlite`: it writes only while the version is still that one and counts it up. Like any drizzle query it runs when awaited: `const [row] = await updateWithVersion(...)`; no row back means someone changed it first. Read the row first and answer `NOT_FOUND`, so no row means a conflict `Failure` (`<THING>_CHANGED`). Do not check the version yourself and then write: another request can come in between. `db.batch` and `db.transaction` do not stop that either
   - A row that may not exist yet (the stock of a new book): the client sends `version: 0`, and the handler creates it with `db.insert(table).values({ ...values, version: 1 }).onConflictDoNothing().returning()`. No row back is the same conflict as a lost update. Without `onConflictDoNothing`, two first edits at once fail the unique key: a 500, not the conflict
+- **Adding a row only while something holds** (the invitation is still valid, the room is not closed): put the condition in the insert itself, `INSERT ... SELECT ... WHERE`. Reading first and inserting after lets another request come in between. No row back means the condition did not hold. drizzle wants every column of the table in the select, in the table's order, and a fixed value as `sql.param` with the column's name:
+  ```ts
+  const value = <T>(column: SQLiteColumn, data: T) => sql<T>`${sql.param(data, column)}`.as(column.name);
+
+  const [member] = await db
+    .insert(membersTable)
+    .select(
+      db
+        .select({
+          id: value(membersTable.id, crypto.randomUUID()),
+          roomId: invitationsTable.roomId,
+          joinedAt: value(membersTable.joinedAt, now),
+        })
+        .from(invitationsTable)
+        .where(and(eq(invitationsTable.token, token), gt(invitationsTable.expiresAt, now))),
+    )
+    .returning();
+  ```
 - **Returning**: an API (a handler with `response`) returns a `Result`: `ok(body)` for the success, `err(code)` (`err({ code, details })` for a failure that declares details) or a function's failed `Result` as it is. Neither takes a status: success is always 200, a failure gets its status from its kind. The success body is checked against `response` while it runs: a key the schema does not have is left out (a row passed as it is does not send its password hash), and a body that does not match is a 500, since the types missed a bug. Create and update return the thing as its GET shows it; delete returns `{ ok: true }`. A file (an R2 object, an upload) or a redirect is not an API's answer: write a handler without `response` and return `c.body(body, 200, { "Content-Type": ... })` or `c.redirect(location, 303)`. A `next` from the query is checked by the app before it redirects, so it cannot send people to another site
 - **Lists**: a paged list uses these parts (whether a list is paged is up to the app): routes use `pageQuerySchema(filters)` / `pageResponseSchema(item)` / `pageResponse(page, map)` from `hono-kit`. The read takes a `PageQuery`, reads `limit + 1` rows and returns `toPage(...)` from `hono-kit/page`. The cursor compares with `lt` for a newest-first list and `gt` for an oldest-first one
 - **Module scope**: keep no changing values there (`let`, a `Map`, an array you push to). One Worker (or one Node process) serves concurrent requests, so it would be shared across them (`hnk/no-module-scope-state`). A dummy in tests that collects what was sent takes its array from the test

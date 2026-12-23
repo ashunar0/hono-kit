@@ -17,6 +17,8 @@ What changed in each version of hono-kit, and how to rewrite an app for what bre
 - Before the 404 page of `src/pages/_not-found.tsx`, `routes.gen.ts` sets `currentUser` as `optionalAuth` does (`null` in an app whose deps have no `sessionUser`), so a layout reads who is signed in from `c.var.currentUser` on the 404 page too. Before the error page, a `currentUser` no guard set (a signed-out 401, a failed input) is set to `null`
 - `PageEnv`, `RegisteredEnv` with `currentUser: CurrentUser | null`: type `c` in a layout or in `_not-found.tsx` as `Context<PageEnv>`
 - The function given to `errorPage` receives `c` too, with the failure's status already set, and may return a `Response`: `c.render(<ErrorPage />, { title })` draws the error page inside the app's layout
+- `openapiDocument` takes `toStandardJsonSchema`, for a library whose schemas cannot produce JSON Schema themselves. With valibot, pass the one of `@valibot/to-json-schema` and declare endpoints with the schemas as they are, instead of wrapping each one. It reaches the schemas inside `pageQuerySchema` and `pageResponseSchema` too
+- `openapiDocument` takes `components: { schemas }`, to list schemas by name in the document
 
 ### Changed
 

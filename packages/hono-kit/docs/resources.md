@@ -44,3 +44,13 @@ What sits next to it is up to you. Starting a file that is not an endpoint with 
 
 - **Tests** go over HTTP next to the resource (`src/routes/<noun>/index.test.ts`): create, read, list, 400 on bad input, 404 for someone else's, 403 for a role that may not, 401 when signed out
 - **OpenAPI**: `openapiDocument(app, info)` from `hono-kit/openapi` builds the document from the registered endpoints. Serve it from `src/main.ts` when you need one (`app.get("/openapi.json", …)`)
+  - valibot: `openapiDocument(app, info, { toStandardJsonSchema, libraryOptions: { errorMode: "ignore" } })`, with `toStandardJsonSchema` from `@valibot/to-json-schema`. Declare endpoints with the schemas as they are: a wrapped one cannot go inside `v.object`. `errorMode: "ignore"` leaves out what JSON Schema cannot say (`v.trim()`, `v.transform()`) instead of throwing
+  - `components: { schemas: { Book: bookSchema } }` in the same options lists schemas by name: types the client wants by name, or that no endpoint returns (what a WebSocket sends)
+  - A number in the query arrives as a string. With zod, `z.coerce.number()` is a number in the document. With valibot, say it before the transform, or the document (and the client's type) has a string: `v.pipe(v.string(), v.regex(/^\d+$/), v.metadata({ type: "integer" }), v.transform(Number))`
+  - To write it to a file (for a client in another package), do it in a test: on Workers a plain Node script cannot import `src/main.ts` when it reads `cloudflare:workers`. The same test then stops a document that no longer matches the code. `vitest run test/openapi.test.ts -u` writes the file again
+    ```ts
+    it("openapi.json matches the code", async () => {
+      const document = openapiDocument(buildApp(), { title: "books", version: "1" });
+      await expect(`${JSON.stringify(document, null, 2)}\n`).toMatchFileSnapshot("../openapi.json");
+    });
+    ```

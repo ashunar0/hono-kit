@@ -11,4 +11,4 @@ Read before you…
 
 - **add a resource or an endpoint** under `src/routes/`: [resources.md](resources.md)
 - **add a page, a layout or the 404 page** under `src/pages/`, or link to a page: [pages.md](pages.md)
-- **add cron, queue, webhook, mailer or gateway, or replace them in tests**: [inbound-outbound.md](inbound-outbound.md)
+- **add cron, queue, webhook, WebSocket, mailer or gateway, or replace them in tests**: [inbound-outbound.md](inbound-outbound.md)

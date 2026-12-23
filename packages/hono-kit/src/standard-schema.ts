@@ -48,6 +48,17 @@ export type JsonSchemaOptions = {
   libraryOptions?: Record<string, unknown>;
 };
 
+/** Makes a schema of a library whose schemas cannot produce JSON Schema themselves into one that can (valibot's toStandardJsonSchema) */
+export type ToStandardJsonSchema = (schema: any) => JsonSchemaCapable;
+
+/** What toJsonSchema takes. toStandardJsonSchema reaches the schemas inside hono-kit's own (the items of pageResponseSchema) */
+export type ToJsonSchemaOptions = JsonSchemaOptions & {
+  toStandardJsonSchema?: ToStandardJsonSchema;
+};
+
+/** The vendor of the schemas made by hnkSchema */
+const HNK_VENDOR = "hnk";
+
 const canEmitJsonSchema = (
   schema: StandardSchema<any, any>,
 ): schema is StandardSchema<any, any> & JsonSchemaCapable =>
@@ -60,15 +71,20 @@ const canEmitJsonSchema = (
 export const toJsonSchema = (
   schema: StandardSchema<any, any>,
   io: "input" | "output",
-  options: JsonSchemaOptions,
+  options: ToJsonSchemaOptions,
 ): Record<string, unknown> => {
-  if (!canEmitJsonSchema(schema))
+  const { toStandardJsonSchema, ...given } = options;
+  const { vendor } = schema["~standard"];
+  const capable = canEmitJsonSchema(schema) ? schema : toStandardJsonSchema?.(schema);
+  if (capable === undefined)
     throw new Error(
-      `This schema (${schema["~standard"].vendor}) cannot produce JSON Schema. For OpenAPI documents, use a schema that implements Standard JSON Schema`,
+      `This schema (${vendor}) cannot produce JSON Schema. Pass toStandardJsonSchema (for valibot, the one of @valibot/to-json-schema) in the options of openapiDocument, or use a schema that implements Standard JSON Schema`,
     );
 
-  const { $schema: _, ...converted } =
-    schema["~standard"].jsonSchema[io](options);
+  // Only hono-kit's own schemas hold other schemas to convert; a library gets the options of Standard JSON Schema alone
+  const { $schema: _, ...converted } = capable["~standard"].jsonSchema[io](
+    vendor === HNK_VENDOR ? options : given,
+  );
 
   return converted;
 };
@@ -83,12 +99,12 @@ export const hnkSchema = <Input, Output>(
   ) => StandardResult<Output> | Promise<StandardResult<Output>>,
   jsonSchema: (
     io: "input" | "output",
-    options: JsonSchemaOptions,
+    options: ToJsonSchemaOptions,
   ) => Record<string, unknown>,
 ): StandardSchema<Input, Output> & JsonSchemaCapable => ({
   "~standard": {
     version: 1,
-    vendor: "hnk",
+    vendor: HNK_VENDOR,
     validate,
     jsonSchema: {
       input: (options) => jsonSchema("input", options),
