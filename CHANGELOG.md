@@ -2,7 +2,7 @@
 
 What changed in each version of hono-kit, and how to rewrite an app for what breaks. Versions before 0.6.0 are not listed.
 
-## Unreleased
+## 0.21.0
 
 ### Added
 
@@ -26,6 +26,7 @@ What changed in each version of hono-kit, and how to rewrite an app for what bre
 
 ### Changed
 
+- **Breaking for apps that already have a `src/pages/` of their own**: `hnk prepare` now registers what is in it as pages, and stops when an `index.tsx` exports no `GET` / `POST` / ..., or when `_not-found.tsx` exports no `handler`. To keep it as plain components, rename the directory (`src/views/`, for example) and its imports. Endpoints written with `createEndpoint` need no change
 - **Breaking for apps that gave `makeDeps` a second argument of their own**, as the docs showed with `overrides`: the second argument is now `ctx`. Move `overrides` to the third (`makeDeps(env, ctx, overrides)`), and in tests write `buildApp((env, ctx) => makeDeps(env, ctx, { ... }))`. A `makeDeps(env)` needs no change
 - A failed input is turned into `VALIDATION_ERROR` in `onError`. Hono's `defineHandler` hands what a middleware throws to `onError` where it is thrown, so the wrapper that caught it around the endpoint (`around`, `asValidationError`) is gone. Answers do not change
 - Guards and middleware are written with `defineMiddleware` from `hono/handler`, in hono-kit, its docs and its type errors. It is the same function as `createMiddleware` from `hono/factory`, which Hono v5 deprecates and removes in its next major version. In an app, change the import and the name; nothing else changes
