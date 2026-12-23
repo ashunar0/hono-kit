@@ -54,8 +54,11 @@ type MaybePromise<T> = T | Promise<T>;
 
 /** What createHandler takes. The method and path are not written: they come from the file */
 export type HandlerOptions = {
-  /** Who may call it: a guard (requireAuth, optionalAuth, allowAnonymous, ...). It runs first and sets currentUser */
-  auth: H;
+  /**
+   * Who may call it: a guard (requireAuth, optionalAuth, allowAnonymous, ...). It runs first and sets currentUser.
+   * Several run in the order written, and one of them sets currentUser: `[requireSameOrigin(...), requireAuth]`
+   */
+  auth: H | readonly H[];
   /** Other middleware, run after auth. The failures of a guard() among them are declared automatically */
   middleware?: readonly H[];
   param?: AnySchema;
@@ -228,7 +231,7 @@ export const createHandler = <const O extends HandlerOptions>(
   // What they throw goes to onError where it is thrown (Hono's composeHandlers)
   const composed = (defineHandler as unknown as Define)(inputs)(
     ...(response ? [] : [rememberPage]),
-    auth,
+    ...[auth].flat(),
     ...middleware,
     ...(inputs.json ? [requireJsonBody] : []),
     // Only an API is in the OpenAPI document. A page answers HTML, which it does not describe

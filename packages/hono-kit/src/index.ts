@@ -37,6 +37,7 @@ export {
   getCurrentUser,
   optionalAuth,
   requireAuth,
+  requireSameOrigin,
   setCurrentUserForNotFound,
   userId,
   type CurrentUser,

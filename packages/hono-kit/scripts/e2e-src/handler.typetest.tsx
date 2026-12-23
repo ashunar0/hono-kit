@@ -14,6 +14,7 @@ import {
   optionalAuth,
   registerEndpoint,
   requireAuth,
+  requireSameOrigin,
   type CurrentUser,
 } from "hono-kit";
 import { createMiddleware } from "hono/factory";
@@ -136,3 +137,36 @@ createHandler({ auth: allowAnonymous }, async (c, input) => {
 // 手で書いた handler は登録できない（auth の宣言が無い）
 // @ts-expect-error createHandler で作ったものだけ
 registerEndpoint(app, "GET", "/raw", async (c: { body: (b: null) => Response }) => c.body(null));
+
+// auth の配列: 書いた順に動く。どれか 1 つが currentUser を決めればよく、それぞれの Env と失敗が合わさる
+const sameOrigin = requireSameOrigin(() => "https://example.com");
+export const listed = createHandler(
+  { auth: [sameOrigin, requireAdmin, requireAuth], response: ticket },
+  async (c) => {
+    c.var.currentUser satisfies CurrentUser;
+    c.var.role satisfies "admin";
+    c.var.deps.db satisfies object;
+    if (c.var.currentUser.id === "x") return err("FORBIDDEN");
+    if (c.var.currentUser.id === "y") return err("UNAUTHORIZED");
+    return ok({ id: "x" });
+  },
+);
+registerEndpoint(app, "GET", "/listed", listed);
+createHandler(
+  { auth: [sameOrigin, requireAuth], response: ticket },
+  // @ts-expect-error どの guard の失敗でもない
+  async () => err("NOT_FOUND"),
+);
+
+createHandler(
+  // @ts-expect-error どれも currentUser を決めない
+  { auth: [sameOrigin, tracing] },
+  async (c) => c.body(null),
+);
+// @ts-expect-error 空の配列は、誰が呼べるかを決めていない
+createHandler({ auth: [] }, async (c) => c.body(null));
+createHandler(
+  // @ts-expect-error 型のない middleware が混ざると、c.var がすべて any になる
+  { auth: [createMiddleware(async (_c, next) => next()), requireAuth] },
+  async (c) => c.body(null),
+);

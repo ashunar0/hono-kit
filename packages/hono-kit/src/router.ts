@@ -171,6 +171,9 @@ export const registerEndpoint = <
 /** The Env a middleware was given. `any` when it was not typed (`createMiddleware(async (c, next) => ...)` with no type argument) */
 type EnvOf<M> = M extends MiddlewareHandler<infer E, any, any, any> ? E : never;
 
+/** The Env of auth. For a list, the union of its guards' */
+type EnvOfAuth<A> = EnvOf<A extends readonly unknown[] ? A[number] : A>;
+
 /** True only for `any`. A plain `extends any` matches everything, so this needs the `0 extends 1 & T` shape */
 type IsAny<T> = 0 extends 1 & T ? true : false;
 
@@ -228,19 +231,20 @@ type RedirectAt303<D> = D extends { responses: infer Rs }
   : unknown;
 
 export type AuthSetsCurrentUser<D> = D extends { auth: infer A }
-  ? IsAny<EnvOf<A>> extends true
+  ? IsAny<EnvOfAuth<A>> extends true
     ? {
         readonly auth: {
           readonly "auth's Env is any": "give it one, e.g. createMiddleware<{ Variables: { currentUser: CurrentUser } }>(...)";
         };
       }
-    : EnvOf<A> extends { Variables: { currentUser: unknown } }
-      ? unknown
-      : {
+    : // In a list, one that sets it is enough
+      [Extract<EnvOfAuth<A>, { Variables: { currentUser: unknown } }>] extends [never]
+      ? {
           readonly auth: {
             readonly "auth must set currentUser": "a guard sets who is signed in: createMiddleware<{ Variables: { currentUser: CurrentUser } }>(...), or currentUser: null for anyone";
           };
         }
+      : unknown
   : unknown;
 
 /** The keys of request.param */

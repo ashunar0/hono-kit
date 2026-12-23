@@ -2,8 +2,13 @@ import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { guard } from "./endpoint.js";
 import { fail } from "./failure.js";
-import { Unauthorized } from "./failures.js";
-import type { DepsVariables, RegisteredDeps, RegisteredEnv } from "./register.js";
+import { Forbidden, Unauthorized } from "./failures.js";
+import type {
+  DepsVariables,
+  RegisteredBindings,
+  RegisteredDeps,
+  RegisteredEnv,
+} from "./register.js";
 
 /**
  * Who may call an endpoint: `requireAuth`, `optionalAuth` and `allowAnonymous`, and who is signed in (`CurrentUser`).
@@ -95,6 +100,23 @@ export const optionalAuth = createMiddleware<{
   c.set("currentUser", await getCurrentUser(c));
   await next();
 });
+
+/**
+ * Lets only a page of the app's own site call: the request's `Origin` must be that of `site`, else 403.
+ * `auth: [requireSameOrigin((env) => env.APP_URL), requireAuth]`, before the session is read.
+ * For a WebSocket: CORS does not cover it, so a page of another site can connect with the user's cookies.
+ * What sends no `Origin` (curl, a page the browser opens) is turned away too.
+ * site is the URL people open, not the request's own: behind a proxy the two differ
+ */
+export const requireSameOrigin = (site: (env: RegisteredBindings) => string) =>
+  guard(
+    [Forbidden],
+    createMiddleware<{ Variables: {} }>(async (c, next) => {
+      if (c.req.header("Origin") !== new URL(site(c.env as RegisteredBindings)).origin)
+        throw fail(Forbidden);
+      await next();
+    }),
+  );
 
 /**
  * The Env of what draws around a page: a layout and the handler of _not-found.tsx (`Context<PageEnv>`).

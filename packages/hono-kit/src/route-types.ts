@@ -47,8 +47,8 @@ export type ResponseEntry =
 export type RouteConfig = {
   method: "get" | "post" | "put" | "patch" | "delete";
   path: string;
-  /** Who may call it: a guard (requireAuth, optionalAuth, allowAnonymous, ...). It runs first and sets currentUser */
-  auth: H;
+  /** Who may call it: a guard (requireAuth, optionalAuth, allowAnonymous, ...), or several run in order. It runs first and sets currentUser */
+  auth: H | readonly H[];
   /** Other middleware, run after auth */
   middleware?: H | H[];
   request?: {
@@ -124,7 +124,11 @@ export type RouteConfigToTypedResponse<R extends RouteConfig> = {
 
 // ---- middleware Env ----
 
-type AsArray<T> = T extends undefined ? [] : T extends any[] ? T : [T];
+type AsArray<T> = T extends undefined
+  ? []
+  : T extends readonly any[]
+    ? [...T]
+    : [T];
 
 type DeepSimplify<T> = {
   [K in keyof T]: T[K] extends Record<string, unknown>
@@ -164,7 +168,10 @@ type MiddlewareToHandlerType<M extends MiddlewareHandler<any, any, any>[]> =
 
 type RouteMiddlewareParams<R extends RouteConfig> = OfHandlerType<
   MiddlewareToHandlerType<
-    [R["auth"], ...(R extends { middleware: infer M } ? AsArray<M> : [])]
+    [
+      ...AsArray<R["auth"]>,
+      ...(R extends { middleware: infer M } ? AsArray<M> : []),
+    ]
   >
 >;
 

@@ -20,6 +20,8 @@ What changed in each version of hono-kit, and how to rewrite an app for what bre
 - `openapiDocument` takes `toStandardJsonSchema`, for a library whose schemas cannot produce JSON Schema themselves. With valibot, pass the one of `@valibot/to-json-schema` and declare endpoints with the schemas as they are, instead of wrapping each one. It reaches the schemas inside `pageQuerySchema` and `pageResponseSchema` too
 - `openapiDocument` takes `components: { schemas }`, to list schemas by name in the document
 - `makeDeps` receives a second argument, `ctx` (`DepsContext`), with `waitUntil`: a part of deps can send something after the response. It is passed for HTTP, crons and queues alike. On Node, and with `app.request` in a test, the work simply runs, and a failure is logged
+- `auth` takes a list of guards, run in the order written: `auth: [requireSameOrigin((env) => env.APP_URL), requireAuth]`. One of them must set `currentUser`, and the failures of each are declared for the handler
+- `requireSameOrigin(site)`, a guard that turns away (403) a request whose `Origin` is not that of the app's site. For a WebSocket, which CORS does not cover
 - `mapOk(result, change)`: turns the value of an ok into the response and leaves an err as it is, instead of `result.ok ? ok(change(result.value)) : result`
 
 ### Changed
