@@ -1,5 +1,5 @@
 /**
- * 雛形の通し確認。雛形（workers・node）ごとに、空のディレクトリに hnk init → e2e-src/ を src に写す → pnpm install（postinstall で hnk prepare）→ typecheck → db:generate → pnpm check を通す。
+ * 雛形の通し確認。雛形（workers・node）ごとに、空のディレクトリに hnk init → e2e-src/ を src に写す → pnpm install（postinstall で hnk prepare）→ typecheck → db:generate → pnpm check を通し、最後に lint が違反を止めるかを見る。
  * テンプレートは別々のファイルだが、組み合わせて初めて型・lint・テストが通る。それをここで守る。
  * 使い方: node scripts/e2e-template.mjs [--packed]
  *   既定は手元の hono-kit を link: でつなぐ。--packed は pnpm pack した tgz を展開し、その中の CLI と dist で通す（npm に出す物そのもの）
@@ -44,6 +44,39 @@ if (packed) {
   nodeSpec = `file:${path.join(nodeDir, fs.readdirSync(nodeDir).find((f) => f.endsWith(".tgz")))}`;
 }
 
+/**
+ * 型情報を使う lint が動いていること。設定やパッケージが欠けると、違反があっても何も出ずに通ってしまう。
+ * e2e-lint/violations.ts を src に置き、`// expect: <ルール>` の次の行に、そのルールのエラーが出るかを見る
+ */
+const expectLintErrors = (app) => {
+  const file = path.join(app, "src/violations.ts");
+  fs.copyFileSync(path.join(root, "scripts/e2e-lint/violations.ts"), file);
+  const args = ["exec", "oxlint", "--format", "json", "src/violations.ts"];
+  console.log(`\n$ pnpm ${args.join(" ")}`);
+  const { stdout, stderr } = spawnSync("pnpm", args, { cwd: app, encoding: "utf8" });
+  const expected = fs
+    .readFileSync(file, "utf8")
+    .split("\n")
+    .flatMap((line, i) => {
+      const rule = line.match(/\/\/ expect: (.+)$/)?.[1];
+      return rule === undefined ? [] : [`${i + 2}: ${rule}`];
+    });
+  let found = [];
+  try {
+    found = JSON.parse(stdout)
+      .diagnostics.filter((d) => d.severity === "error")
+      .map((d) => `${d.labels[0].span.line}: ${d.code}`)
+      .sort((a, b) => parseInt(a) - parseInt(b));
+  } catch {
+    // JSON でなければ oxlint 自体が動いていない。下で出力ごと落とす
+  }
+  fs.rmSync(file);
+  if (expected.length === 0 || found.join("\n") !== expected.join("\n")) {
+    console.error(`\n失敗: lint のエラーが違う（${app}）\n期待: ${expected}\n実際: ${found}\n${stdout}${stderr}`);
+    process.exit(1);
+  }
+};
+
 /** その雛形では動かないファイル。node なら Workers のもの、workers なら Node のもの */
 const notFor = {
   workers: /from "hono-kit-node"/,
@@ -73,6 +106,14 @@ for (const template of ["workers", "node"]) {
     const text = fs.readFileSync(wrangler, "utf8");
     fs.writeFileSync(wrangler, text.replace(/\n}\s*$/, '\n  "triggers": { "crons": ["0 8 * * *"] },\n}\n'));
   }
+  // e2e-src は非推奨の createEndpoint も確かめるので、それだけ no-deprecated から外す
+  const oxlintrc = path.join(app, ".oxlintrc.json");
+  const lintConfig = JSON.parse(fs.readFileSync(oxlintrc, "utf8"));
+  lintConfig.rules["typescript/no-deprecated"] = [
+    "error",
+    { allow: [{ from: "package", name: "createEndpoint", package: "hono-kit" }] },
+  ];
+  fs.writeFileSync(oxlintrc, JSON.stringify(lintConfig, null, 2));
   // テストが request に渡す bindings。workers は D1 の入った env、node は無し
   fs.copyFileSync(path.join(root, `scripts/e2e-env/${template}.ts`), path.join(app, "test/bindings.ts"));
   // 依存は増えていないので、install をし直すと postinstall が走らない。写した route は prepare で拾う
@@ -81,5 +122,6 @@ for (const template of ["workers", "node"]) {
   run("pnpm", ["db:generate"], app);
   run("pnpm", ["exec", "prettier", "--write", "."], app);
   run("pnpm", ["check"], app);
+  expectLintErrors(app);
   console.log(`\n${template} は通った（${app}）`);
 }

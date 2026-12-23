@@ -8,10 +8,15 @@ Rules for where business logic goes (`src/domains/<noun>/`, and `src/queries/` f
 cp -r presets/domains/docs presets/domains/lint <your-app>/
 ```
 
+```sh
+pnpm add -D oxlint-tsgolint
+```
+
 `.oxlintrc.json`:
 
 ```json
 {
+  "options": { "typeAware": true },
   "rules": {
     "typescript/no-floating-promises": ["error", { "checkThenables": true }],
     "domains/imports": "error",
@@ -20,6 +25,8 @@ cp -r presets/domains/docs presets/domains/lint <your-app>/
   "jsPlugins": ["./lint/domains.mjs"]
 }
 ```
+
+`typescript/no-floating-promises` reads types, so it needs both `oxlint-tsgolint` and `typeAware`: without `typeAware` it checks nothing and reports no error.
 
 `AGENTS.md`:
 

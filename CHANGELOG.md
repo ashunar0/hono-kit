@@ -39,6 +39,7 @@ What changed in each version of hono-kit, and how to rewrite an app for what bre
 ### Changed (template)
 
 - `appAs` in `test/fixtures.ts` (workers) passes on every argument of `makeDeps`, so adding `ctx` to it does not break the tests
+- Lint reads types from the start (`oxlint-tsgolint`, and `options.typeAware` in `.oxlintrc.json`), with two rules as errors: `typescript/no-floating-promises` stops a forgotten `await`, on a drizzle query too (`checkThenables`), and `typescript/no-deprecated` stops a deprecated API such as `createMiddleware`. The rules are in the app's `.oxlintrc.json`, not in `lint/recommended.json`, so updating hono-kit does not change the lint of an existing app. To add them there, run `pnpm add -D oxlint-tsgolint` and copy `options` and the two rules from the [template](https://github.com/ashunar0/hono-kit/blob/main/packages/hono-kit/templates/workers/.oxlintrc.json). Without `typeAware` they check nothing and report no error. `no-deprecated` also stops every `createEndpoint`, so add it once those are rewritten to `createHandler`
 - `src/pages.gen.ts` is in `.gitignore`, and `wrangler dev` writes again when `src/pages` changes. In an existing app, add `src/pages.gen.ts` to `.gitignore` and `"src/pages"` to `watch_dir` in `build` of `wrangler.jsonc`
 
 ## 0.20.0

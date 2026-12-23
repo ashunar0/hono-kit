@@ -29,6 +29,7 @@
     "@cloudflare/workers-types": "^5.20260813.1",
     "drizzle-kit": "^0.31.11",
     "oxlint": "^1.80.0",
+    "oxlint-tsgolint": "^7.1.2000",
     "prettier": "^3.9.6",
     "typescript": "^7.0.2",
     "vitest": "^4.1.11",
