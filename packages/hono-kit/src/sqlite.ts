@@ -25,6 +25,14 @@ export const uniqueViolationOf = (error: unknown): string | null => {
   return null;
 };
 
+/**
+ * A fixed value in the SELECT of an `INSERT ... SELECT`, for adding a row only while something holds.
+ * The column converts it as `.values()` would (a boolean to 0 / 1, a Date to its number) and gives it its name:
+ * `db.insert(members).select(db.select({ id: sqlValue(members.id, id), roomId: rooms.id }).from(rooms).where(...))`
+ */
+export const sqlValue = <T>(column: SQLiteColumn, data: T) =>
+  sql<T>`${sql.param(data, column)}`.as(column.name);
+
 /** A drizzle table with a whole-number `version` column, the one counted up */
 type VersionedTable = {
   version: unknown;

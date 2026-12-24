@@ -34,18 +34,16 @@ The rules every file keeps. Lint stops most of them; the rest are here.
 - **Unique constraints**: the table's `uniqueIndex` decides, never a check you wrote first (two requests can interleave). Wrap the `insert` / `update` in `try/catch`; `uniqueViolationOf(error)` from `hono-kit/sqlite` returns the column it hit (`"members.email"`) or null. An index over several columns gives them all, in the order of the index: `"channels.workspace_id, channels.name"`. Turn each column into its own conflict `Failure`, and rethrow on null. So every column the docs call unique gets its own `uniqueIndex`
 - **Edits that must not overwrite another's**: when two people (or two devices) may edit the same row, give the table `version: integer("version").notNull()` (1 on insert) and return it in the GET. The client sends back the `version` it read with the update, and the handler writes with `updateWithVersion(db, table, { id, version }, values)` from `hono-kit/sqlite`: it writes only while the version is still that one and counts it up. Like any drizzle query it runs when awaited: `const [row] = await updateWithVersion(...)`; no row back means someone changed it first. Read the row first and answer `NOT_FOUND`, so no row means a conflict `Failure` (`<THING>_CHANGED`). Do not check the version yourself and then write: another request can come in between. `db.batch` and `db.transaction` do not stop that either
   - A row that may not exist yet (the stock of a new book): the client sends `version: 0`, and the handler creates it with `db.insert(table).values({ ...values, version: 1 }).onConflictDoNothing().returning()`. No row back is the same conflict as a lost update. Without `onConflictDoNothing`, two first edits at once fail the unique key: a 500, not the conflict
-- **Adding a row only while something holds** (the invitation is still valid, the room is not closed): put the condition in the insert itself, `INSERT ... SELECT ... WHERE`. Reading first and inserting after lets another request come in between. No row back means the condition did not hold. drizzle wants every column of the table in the select, in the table's order, and a fixed value as `sql.param` with the column's name:
+- **Adding a row only while something holds** (the invitation is still valid, the room is not closed): put the condition in the insert itself, `INSERT ... SELECT ... WHERE`. Reading first and inserting after lets another request come in between. No row back means the condition did not hold. drizzle wants every column of the table in the select, in the table's order, and a fixed value as `sqlValue(column, value)` from `hono-kit/sqlite`:
   ```ts
-  const value = <T>(column: SQLiteColumn, data: T) => sql<T>`${sql.param(data, column)}`.as(column.name);
-
   const [member] = await db
     .insert(membersTable)
     .select(
       db
         .select({
-          id: value(membersTable.id, crypto.randomUUID()),
+          id: sqlValue(membersTable.id, crypto.randomUUID()),
           roomId: invitationsTable.roomId,
-          joinedAt: value(membersTable.joinedAt, now),
+          joinedAt: sqlValue(membersTable.joinedAt, now),
         })
         .from(invitationsTable)
         .where(and(eq(invitationsTable.token, token), gt(invitationsTable.expiresAt, now))),

@@ -23,6 +23,7 @@ What changed in each version of hono-kit, and how to rewrite an app for what bre
 - `auth` takes a list of guards, run in the order written: `auth: [requireSameOrigin((env) => env.APP_URL), requireAuth]`. One of them must set `currentUser`, and the failures of each are declared for the handler
 - `requireSameOrigin(site)`, a guard that turns away (403) a request whose `Origin` is not that of the app's site. For a WebSocket, which CORS does not cover
 - `mapOk(result, change)`: turns the value of an ok into the response and leaves an err as it is, instead of `result.ok ? ok(change(result.value)) : result`
+- `sqlValue(column, value)` in `hono-kit/sqlite`: a fixed value in the SELECT of an `INSERT ... SELECT`, converted as the column does. It replaces the `value` helper the docs told the app to write
 
 ### Changed
 
