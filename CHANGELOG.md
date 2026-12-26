@@ -2,6 +2,17 @@
 
 What changed in each version of hono-kit, and how to rewrite an app for what breaks. Versions before 0.6.0 are not listed.
 
+## Unreleased
+
+### Fixed
+
+- `createClient` encodes the values of `param`, in `$url`, `$path` and `$ws` too. Hono's `hc` puts them in the URL as they are, so `$delete({ param: { id: "../groups" } })` reached another API. The handler now reads the same string back, and the slashes of a `[...path]` param stay. **Remove your own `encodeURIComponent` from the values given to `createClient`**: they would be encoded twice. `hc` itself still needs it
+- An empty value, `.` and `..` would be the URL of another API even when encoded, so they are not sent: `error.code` is `INVALID_PARAM`, a new member of `CommonError`. `$url`, `$path` and `$ws` throw a `TypeError`. `undefined` for an optional param (`:id?`) still leaves the segment out
+
+### Added
+
+- Types in `hono-kit/client` for code that does not know the API: `DataReply<T>`, a reply by its data (`onSave: (body: string) => Promise<DataReply<Post>>`), and `ReplyError`, any error of a reply
+
 ## 0.22.0
 
 ### Breaking
