@@ -15,7 +15,8 @@
         "hnk/route-responds-200": "error",
         "hnk/no-new-hono": "error",
         "hnk/no-module-scope-state": "error",
-        "hnk/no-id-cast": "error"
+        "hnk/no-id-cast": "error",
+        "hnk/no-unused-result": "error"
       }
     }
   ]

@@ -37,9 +37,13 @@ What changed in each version of hono-kit, and how to rewrite an app for what bre
   ```
 
   A function several guards share returns a `Result` instead of throwing, and the guard returns it as it is. What works after `await next()` too stays plain middleware
-- **`Result` is made with `ok()` and `err()` only.** Their return values carry a mark, so that a body such as `{ ok: false }` is not taken for a failure. An object written by hand (`{ ok: true, value }`) no longer type-checks as a `Result`: use `ok(value)`. Narrowing with `result.ok` and `toEqual({ ok: true, value })` in tests work as before. A copy (`{ ...result }`, `structuredClone`, JSON, the RPC of a Durable Object) loses the mark: make it again with `ok()` or `err()`. A guard that returns such a copy answers 500 and lets nothing through, so a guard cannot set a variable named `ok`
+- **`Result` is made with `ok()` and `err()` only.** Their return values carry a mark, so that a body such as `{ ok: false }` is not taken for a failure. An object written by hand (`{ ok: true, value }`) no longer type-checks as a `Result`: use `ok(value)`. Narrowing with `result.ok` and `toEqual({ ok: true, value })` in tests work as before. A copy (`{ ...result }`, `structuredClone`, JSON, the RPC of a Durable Object) loses the mark: make it again with `ok()` or `err()`. A guard that returns such a copy answers 500 and lets nothing through, so a guard cannot set a variable named `ok`, nor `code` and `message` together (a failure returned without `err()`)
 - `fail()` takes only a failure with its own status: `throw fail(httpError("RATE_LIMITED", 429, "Too many requests"))`. `fail(Forbidden)` is a type error. It is for plain middleware; a guard and a handler return `err(code)`
 - `errorResponses`, for the deprecated `createEndpoint`, takes failures by status: `...errorResponses(NotFound, Taken)` becomes `...errorResponses({ 404: NotFound, 409: Taken })`. An `httpError(...)` is still passed as it is. The rest of `createEndpoint` does not change
+
+### Added
+
+- Lint `hnk/no-unused-result` stops an `err(...)` or `ok(...)` whose value is not used (`if (...) err(Forbidden.code);`): a guard that forgets `return` lets the request through. It is in `lint/recommended.json`, so an existing app gets it by updating
 
 ### Changed
 
