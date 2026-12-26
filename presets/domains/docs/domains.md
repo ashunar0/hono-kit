@@ -61,7 +61,7 @@ When the filter, the order or the totals of a list depend on tables of several d
 
    Once fixed, the later one reads the earlier one (a return reads its order), never the other way
 
-`rules.ts` imports nothing but zod, so anyone may read it. `index.ts` publishes queries, so a file below them (`rules.ts`, `src/db/**`) that read an `index.ts` would import its way round (`src/db/schema.ts` → `coupon/index` → `coupon/queries` → `src/db/schema.ts`).
+`rules.ts` imports nothing but zod and `hono-kit/result`, so anyone may read it. `index.ts` publishes queries, so a file below them (`rules.ts`, `src/db/**`) that read an `index.ts` would import its way round (`src/db/schema.ts` → `coupon/index` → `coupon/queries` → `src/db/schema.ts`).
 
 A case this page does not settle is a hole in the rules: stop and ask.
 
@@ -70,7 +70,7 @@ A case this page does not settle is a hole in the rules: stop and ask.
 | File                         | May import                                                                                                                                          | May not                                                                                                                                        |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `index.ts`                   | its own domain's queries, usecases                                                                                                                  | rules, mutations, `usecases/_*`, anything outside its domain                                                                                   |
-| `rules.ts`                   | another domain's `rules.ts`, `src/lib`, a schema library (zod), types                                                                               | drizzle, `#/db`, hono, hono-kit (values), any `index.ts`, queries / mutations / usecases, `src/queries`                                        |
+| `rules.ts`                   | another domain's `rules.ts`, `src/lib`, a schema library (zod), `hono-kit/result` (`ok`, `err`), types                                              | drizzle, `#/db`, hono, the rest of hono-kit (values), any `index.ts`, queries / mutations / usecases, `src/queries`                            |
 | `queries.ts`, `mutations.ts` | `#/db`, drizzle, hono-kit, its own domain's files, another domain's `rules.ts`, `src/lib`                                                           | another domain's `index.ts` and other files, its own usecases, `src/queries`                                                                   |
 | `usecases/*`                 | its own domain's queries / mutations / rules / `usecases/_*`, another domain's `index.ts` and `rules.ts`, `src/lib`, hono-kit                       | drizzle (values), `src/queries`, another usecase of its own domain (share through `usecases/_*`)                                               |
 | `src/queries/*`              | `#/db` with every table, drizzle, a domain's `rules.ts`, the SQL conditions in a domain's `queries.ts`, `src/lib`                                   | a domain's `index.ts`, mutations and usecases, `src/components`, `src/pages`, `src/routes/**`                                                  |

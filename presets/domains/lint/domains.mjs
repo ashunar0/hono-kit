@@ -179,8 +179,9 @@ const violationOf = (from, fromRel, target, typeOnly, names, root) => {
   if (from.kind === "rules" && !typeOnly) {
     if (isPkg(target, "drizzle-orm") || toDb)
       return "rules do no I/O: a read goes in queries.ts, a write in mutations.ts";
-    if (isPkg(target, "hono") || isPkg(target, "hono-kit"))
-      return "rules know nothing of HTTP or deps: keep them plain functions and values (a failure is a plain { code, kind, message } object)";
+    // Result は ok() と err() でしか作れないので、それだけが入っている hono-kit/result は通す
+    if (isPkg(target, "hono") || (isPkg(target, "hono-kit") && target.pkg !== "hono-kit/result"))
+      return 'rules know nothing of HTTP or deps: keep them plain functions and values (a failure is a plain { code, message } object). ok() and err() come from "hono-kit/result"';
   }
   // 型は通す。usecase は db を引数で受け取るので、その型（DrizzleD1Database など）が要る
   if (
