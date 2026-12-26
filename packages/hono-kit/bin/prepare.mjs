@@ -15,16 +15,18 @@
  * - AppType: src/routes の全 endpoint の入力と応答（ページは入らない）。hc に渡す。チェーンせず、1 本ずつ & で並べる
  * - Register: src/main.ts の makeDeps を hono-kit に教える（deps と bindings の型はそこから）。アプリは書かない
  * - crons: src/crons/**\/*.ts の `export const cron = createCron({ schedule: "..." }, ...)` の一覧。名前はファイルの場所。
- *   wrangler.jsonc があれば triggers.crons と見比べ、ずれていたら止める（片方だけ直すと、黙って動かなくなるので）。
- *   wrangler.jsonc は書き換えない
+ *   Worker の設定（wrangler.jsonc、cloudflare.config.ts）があれば見比べ、ずれていたら止める（片方だけ直すと、黙って動かなくなるので）。
+ *   設定は書き換えない。cloudflare.config.ts を読み込めないときは止めずに、見比べていないことを警告する
  * - jobs: src/jobs/**\/*.ts の `export const job = defineJob({ name: "..." , ... })` の一覧。同じ name が 2 つあれば止める。
- *   wrangler.jsonc があれば、キューの consumer と max_retries も見る
+ *   Worker の設定があれば、キューの consumer と再実行の回数も見る
  *
  * export は oxc-parser で読む。読めないファイルや、endpoint の無い index.ts は、黙って抜かさず理由を出して止まる
  * （抜けたことに気づけないと、AI も人も直せないので）。--watch では止まらず、壊れている間は前の生成物のまま
  */
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseSync } from "oxc-parser";
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -134,7 +136,7 @@ const CRON = {
   callee: "createCron",
   key: "schedule",
   missing: 'no cron export. Write export const cron = createCron({ schedule: "0 8 * * *" }, async ({ deps, now }) => { ... })',
-  notLiteral: 'write the cron as createCron({ schedule: "<a string>" }, ...), so the schedule can be compared with wrangler.jsonc',
+  notLiteral: 'write the cron as createCron({ schedule: "<a string>" }, ...), so the schedule can be compared with the Worker\'s config',
 };
 
 /** defineJob はキューのパッケージのもの。hono-kit は依存せず、書き方だけを決める */
@@ -168,35 +170,103 @@ const parseJsonc = (text) =>
 /** キューが再実行する回数。これより少ないと、Cloudflare が途中でメッセージを消し、最後の失敗がログに残らない */
 const MAX_RETRIES = 3;
 
-/** src/crons・src/jobs と wrangler.jsonc のずれ。wrangler.jsonc が無ければ（Node）見ない */
-const wranglerProblems = (src, crons, jobs) => {
-  const config = path.join(src, "..", "wrangler.jsonc");
-  if (!fs.existsSync(config)) return [];
-  let parsed;
-  try {
-    parsed = parseJsonc(fs.readFileSync(config, "utf8"));
-  } catch (error) {
-    return [`${config}: could not read it to compare with src/crons and src/jobs (${error.message})`];
-  }
-  const triggers = parsed.triggers?.crons ?? [];
-  const consumers = parsed.queues?.consumers ?? [];
+/**
+ * src/crons・src/jobs と、Worker の設定のずれ。schedules と retries（consumer ごとの再実行の回数）は設定から読んだもの。
+ * 設定の書き方はファイルで違うので、直し方の文言は say で受け取る
+ */
+const triggerProblems = ({ file, schedules, retries, say }, crons, jobs) => {
   const declared = new Set(crons.map((c) => c.schedule));
   return [
     ...[...declared]
-      .filter((schedule) => !triggers.includes(schedule))
-      .map((schedule) => `${config}: "${schedule}" (src/crons) is not in triggers.crons, so it never runs. Add it`),
-    ...triggers
-      .filter((schedule) => !declared.has(schedule))
-      .map((schedule) => `${config}: "${schedule}" in triggers.crons has no cron in src/crons. Remove it, or add the cron`),
+      .filter((schedule) => !schedules.includes(schedule))
+      .map((schedule) => `${file}: ${say.missing(schedule)}`),
+    ...schedules.filter((schedule) => !declared.has(schedule)).map((schedule) => `${file}: ${say.extra(schedule)}`),
     // どの consumer が job のものかは決められないので、条件に合うものが 1 つあればよい
-    ...(jobs.length > 0 && !consumers.some((consumer) => consumer.max_retries >= MAX_RETRIES)
-      ? [
-          consumers.length === 0
-            ? `${config}: src/jobs has jobs but queues.consumers is empty, so they never run. Add { "queue": "<name>", "max_retries": ${MAX_RETRIES} }`
-            : `${config}: no consumer in queues.consumers has "max_retries": ${MAX_RETRIES} or more, so a failing job in src/jobs may be dropped without a log. Write it on the consumer that runs the jobs`,
-        ]
+    ...(jobs.length > 0 && !retries.some((count) => count >= MAX_RETRIES)
+      ? [`${file}: ${retries.length === 0 ? say.noConsumer : say.fewRetries}`]
       : []),
   ];
+};
+
+const WRANGLER = "wrangler.jsonc";
+
+/** wrangler.jsonc のずれ。無ければ（Node、cloudflare.config.ts のアプリ）見ない */
+const wranglerProblems = (src, crons, jobs) => {
+  const file = path.join(src, "..", WRANGLER);
+  if (!fs.existsSync(file)) return [];
+  let parsed;
+  try {
+    parsed = parseJsonc(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    return [`${file}: could not read it to compare with src/crons and src/jobs (${error.message})`];
+  }
+  const config = {
+    file,
+    schedules: parsed.triggers?.crons ?? [],
+    retries: (parsed.queues?.consumers ?? []).map((consumer) => consumer.max_retries),
+    say: {
+      missing: (schedule) => `"${schedule}" (src/crons) is not in triggers.crons, so it never runs. Add it`,
+      extra: (schedule) => `"${schedule}" in triggers.crons has no cron in src/crons. Remove it, or add the cron`,
+      noConsumer: `src/jobs has jobs but queues.consumers is empty, so they never run. Add { "queue": "<name>", "max_retries": ${MAX_RETRIES} }`,
+      fewRetries: `no consumer in queues.consumers has "max_retries": ${MAX_RETRIES} or more, so a failing job in src/jobs may be dropped without a log. Write it on the consumer that runs the jobs`,
+    },
+  };
+  return triggerProblems(config, crons, jobs);
+};
+
+/** cf と @cloudflare/vite-plugin が読む Worker の設定。名前は固定で、アプリの直下に置く */
+export const CLOUDFLARE_CONFIG = "cloudflare.config.ts";
+
+/** from のファイルから見える node_modules にある、パッケージのディレクトリ。無ければ undefined */
+const packageDirOf = (name, from) =>
+  createRequire(from)
+    .resolve.paths(name)
+    .map((dir) => path.join(dir, name))
+    .find((dir) => fs.existsSync(path.join(dir, "package.json")));
+
+/**
+ * アプリの cloudflare.config.ts の triggers。TypeScript のプログラム（関数でも書ける）なので、文字列や AST では読まず、
+ * cf と @cloudflare/vite-plugin が使う @cloudflare/config に読み込ませる。hono-kit の依存には足さず、アプリに入っている
+ * cf のものを借りる（設定が import する cf/config と同じバージョンになる）。
+ * mode で triggers を変えるアプリもあるので、いつも本番（production）の値で見る
+ */
+const loadCloudflareTriggers = async (file) => {
+  const cf = packageDirOf("cf", file);
+  const dir = packageDirOf("@cloudflare/config", cf ? path.join(fs.realpathSync(cf), "package.json") : file);
+  if (!dir) throw new Error("the package cf is not installed");
+  const { exports } = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+  // import だけに公開されたパッケージで、require.resolve では場所がわからない
+  const { loadAndParseConfig } = await import(pathToFileURL(path.join(dir, exports["."].import)).href);
+  const { config } = await loadAndParseConfig(file, { isPreview: false, mode: "production" });
+  return config.worker?.triggers ?? [];
+};
+
+/**
+ * cloudflare.config.ts から、見比べるものを読む。
+ * 読み込みは設定のプログラムを動かすので、環境変数が無いなど、宣言のずれと関係ない理由でも失敗する。
+ * install まで止めないよう、失敗は problems ではなく、見比べていないという警告にする
+ */
+const readCloudflareConfig = async (file) => {
+  let triggers;
+  try {
+    triggers = await loadCloudflareTriggers(file);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return { warning: `${file}: could not load it, so its triggers were NOT compared with src/crons and src/jobs (${reason})` };
+  }
+  return {
+    file,
+    schedules: triggers.filter((t) => t.type === "scheduled").map((t) => t.schedule),
+    retries: triggers.filter((t) => t.type === "queue").map((t) => t.maxRetries),
+    say: {
+      missing: (schedule) =>
+        `"${schedule}" (src/crons) is not in worker.triggers, so it never runs. Add triggers.scheduled({ schedule: "${schedule}" })`,
+      extra: (schedule) =>
+        `triggers.scheduled({ schedule: "${schedule}" }) has no cron in src/crons. Remove it, or add the cron`,
+      noConsumer: `src/jobs has jobs but worker.triggers has no queue, so they never run. Add triggers.queue({ name: "<name>", maxRetries: ${MAX_RETRIES} })`,
+      fewRetries: `no triggers.queue in worker.triggers has maxRetries: ${MAX_RETRIES} or more, so a failing job in src/jobs may be dropped without a log. Write it on the queue that runs the jobs`,
+    },
+  };
 };
 
 /**
@@ -325,8 +395,8 @@ const pagesCode = (pages) => {
   ].join("\n");
 };
 
-/** 生成するコード、または止める理由 */
-export const generate = (src) => {
+/** 生成するコード、または止める理由。cloudflare は readCloudflareConfig で読んだもの（cloudflare.config.ts が無ければ null） */
+export const generate = (src, cloudflare = null) => {
   const routesDir = path.join(src, "routes");
   const problems = [];
   const main = path.join(src, MAIN);
@@ -377,6 +447,7 @@ export const generate = (src) => {
     return name === null ? [] : [{ name, file, module: `job${i}` }];
   });
   problems.push(...duplicateJobs(jobs), ...wranglerProblems(src, crons, jobs));
+  if (cloudflare && !cloudflare.warning) problems.push(...triggerProblems(cloudflare, crons, jobs));
 
   if (problems.length > 0) return { problems };
 
@@ -457,9 +528,13 @@ const writeIfChanged = (out, code) => {
 };
 
 /** routes.gen.ts と、src/pages があれば pages.gen.ts を書く。hono-kit/vite も使う */
-export const writeRoutes = (src) => {
+export const writeRoutes = async (src) => {
   const out = path.join(src, "routes.gen.ts");
-  const result = generate(src);
+  // src の中は待ったあとに読むので、待つ間に変わっても古い内容は書かない
+  const config = path.resolve(src, "..", CLOUDFLARE_CONFIG);
+  const cloudflare = fs.existsSync(config) ? await readCloudflareConfig(config) : null;
+  if (cloudflare?.warning) console.warn(`⚠ ${cloudflare.warning}`);
+  const result = generate(src, cloudflare);
   if ("problems" in result) {
     console.error(`✗ ${out} not written:\n${result.problems.map((p) => `  ${p}`).join("\n")}`);
     return false;
@@ -469,17 +544,17 @@ export const writeRoutes = (src) => {
   return true;
 };
 
-export const prepare = ({ watch }) => {
+export const prepare = async ({ watch }) => {
   const src = "src";
   if (!fs.existsSync(path.join(src, "routes"))) {
     console.error("✗ Run this at the app root (where src/routes is)");
     process.exit(1);
   }
   if (!watch) {
-    if (!writeRoutes(src)) process.exit(1);
+    if (!(await writeRoutes(src))) process.exit(1);
     return;
   }
-  writeRoutes(src);
+  await writeRoutes(src);
   let timer;
   const again = () => {
     clearTimeout(timer);
@@ -491,6 +566,6 @@ export const prepare = ({ watch }) => {
     const changed = file && path.join(src, file);
     if (changed && watched.some((dir) => changed === dir || changed.startsWith(`${dir}${path.sep}`))) again();
   });
-  if (fs.existsSync("wrangler.jsonc")) fs.watch("wrangler.jsonc", again);
+  for (const config of [WRANGLER, CLOUDFLARE_CONFIG]) if (fs.existsSync(config)) fs.watch(config, again);
   console.log(`watching ${watched.join(", ")}`);
 };

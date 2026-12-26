@@ -12,10 +12,14 @@
   ```
 - `schedule` is a cron expression in UTC, written as a string literal. Files starting with `_` and tests are not crons
 - `hnk prepare` lists them as `crons` in `src/routes.gen.ts`. The templates already run that list:
-  - Workers: `createWorker({ makeDeps, fetch: buildApp().fetch, crons })` in `src/main.ts`. Add each schedule to `"triggers": { "crons": [...] }` in `wrangler.jsonc` too: `hnk prepare` stops when the two differ (one edited without the other would quietly never run). It does not edit `wrangler.jsonc`
+  - Workers: `createWorker({ makeDeps, fetch: buildApp().fetch, crons })` in `src/main.ts`. Add each schedule to the Worker's config too: `"triggers": { "crons": [...] }` in `wrangler.jsonc`, or `triggers.scheduled({ schedule: "..." })` in `worker.triggers` of `cloudflare.config.ts`. `hnk prepare` stops when the two differ (one edited without the other would quietly never run). It does not edit the config
   - Node: `startCrons(crons, { makeDeps })` from `hono-kit-node` in `src/server.ts`, which returns the function that stops them on shutdown. A run still going when the next is due makes that one skip; a failure is logged and the timer goes on
 - Tests: call `cron.run({ deps, now })`
 - On Workers, `createWorker({ scheduled })` still takes a hand-written handler with what Workers passes (`{ deps, now, controller, env, ctx }`), and `runScheduled(job, { deps, now })` runs a job from anywhere else (a script run by an outside cron)
+
+### How `cloudflare.config.ts` is compared
+
+`hnk prepare` and `honoKit()` load it as Cloudflare's own tools do, with the `cf` installed in the app, so a config written as a function works too. It is always loaded with `mode: "production"`, whatever the mode of Vite: triggers that only another mode has are not compared. When it cannot be loaded (`cf` is not installed, Node is older than 22.18, the config throws), `hnk prepare` writes `src/routes.gen.ts` and warns that the triggers were NOT compared: fix what the warning says, or compare them by hand.
 
 ## jobs
 
@@ -43,7 +47,7 @@ Work done after the response, from a queue, and tried again when it fails (a not
     queue: cloudflareConsumer(jobs, (env: Env, ctx, { now }) => ({ deps: makeDeps(env, ctx), now })),
   };
   ```
-  Add the queue to `wrangler.jsonc` and `env.d.ts`: `"queues": { "producers": [{ "binding": "JOBS", "queue": "<name>" }], "consumers": [{ "queue": "<name>", "max_retries": 3 }] }`. `hnk prepare` stops when no consumer has `max_retries` of 3 or more. `build.watch_dir` in `wrangler.jsonc` needs `src/jobs` in it, or a job added while `wrangler dev` runs is not listed
+  Add the queue to `wrangler.jsonc` and `env.d.ts`: `"queues": { "producers": [{ "binding": "JOBS", "queue": "<name>" }], "consumers": [{ "queue": "<name>", "max_retries": 3 }] }`. In `cloudflare.config.ts`, the consumer is `triggers.queue({ name: "<name>", maxRetries: 3 })`. `hnk prepare` stops when no consumer has `max_retries` (`maxRetries`) of 3 or more. `build.watch_dir` in `wrangler.jsonc` needs `src/jobs` in it, or a job added while `wrangler dev` runs is not listed
 - Node: in `src/main.ts`, `export const jobQueue = sqliteQueue(process.env.JOBS_DB ?? "jobs.db")`, passed to `makeDeps` as `queue`. In `src/server.ts`, `const stopJobs = jobQueue.start(jobs, ({ now }) => ({ deps: makeDeps(), now }))`, and `await stopJobs()` on shutdown. Set `JOBS_DB` to `:memory:` in `vitest.config.ts`
 - Type it as `Queue` in deps (`queue: cloudflareQueue(env.JOBS) as Queue`), so a test can pass `memoryQueue()` instead and read `queue.sent`. Test the work itself with `job.run(body, { deps, now })`
 - A job may run twice (queues deliver at least once). When that would do harm, check in `run` whether it is done

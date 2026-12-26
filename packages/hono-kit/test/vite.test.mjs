@@ -21,18 +21,18 @@ const appWith = (files) => {
   return root;
 };
 
-const start = (root, command) => {
+const start = async (root, command) => {
   const plugin = honoKit();
   const errors = [];
   plugin.configResolved({ root, command });
-  plugin.buildStart.call({ error: (message) => errors.push(message) });
+  await plugin.buildStart.call({ error: (message) => errors.push(message) });
   return { plugin, errors };
 };
 
-test("dev の始めに routes.gen.ts を書き、src/routes が変われば書き直す", () => {
+test("dev の始めに routes.gen.ts を書き、src/routes が変われば書き直す", async () => {
   const root = appWith({ "invoices/index.ts": ENDPOINT });
   const out = path.join(root, "src/routes.gen.ts");
-  const { plugin } = start(root, "serve");
+  const { plugin } = await start(root, "serve");
   assert.match(fs.readFileSync(out, "utf8"), /"\/invoices"/);
 
   const watcher = new EventEmitter();
@@ -44,10 +44,24 @@ test("dev の始めに routes.gen.ts を書き、src/routes が変われば書�
   assert.match(fs.readFileSync(out, "utf8"), /"\/customers"/);
 });
 
-test("src/routes の外の変更では書かない", () => {
+test("Worker の設定（wrangler.jsonc、cloudflare.config.ts）が変われば見比べ直す", async () => {
+  const root = appWith({ "invoices/index.ts": ENDPOINT });
+  const { plugin } = await start(root, "serve");
+  const watcher = new EventEmitter();
+  plugin.configureServer({ watcher });
+
+  const out = path.join(root, "src/routes.gen.ts");
+  for (const config of ["wrangler.jsonc", "cloudflare.config.ts"]) {
+    fs.writeFileSync(out, "stale");
+    watcher.emit("change", path.join(root, config));
+    assert.notEqual(fs.readFileSync(out, "utf8"), "stale", config);
+  }
+});
+
+test("src/routes の外の変更では書かない", async () => {
   const root = appWith({ "invoices/index.ts": ENDPOINT });
   const out = path.join(root, "src/routes.gen.ts");
-  const { plugin } = start(root, "serve");
+  const { plugin } = await start(root, "serve");
   const watcher = new EventEmitter();
   plugin.configureServer({ watcher });
 
@@ -57,8 +71,8 @@ test("src/routes の外の変更では書かない", () => {
   assert.equal(fs.readFileSync(out, "utf8"), "untouched");
 });
 
-test("壊れた routes は build では止め、dev では止めない", () => {
+test("壊れた routes は build では止め、dev では止めない", async () => {
   const broken = { "posts/[id/index.ts": ENDPOINT };
-  assert.equal(start(appWith(broken), "build").errors.length, 1);
-  assert.equal(start(appWith(broken), "serve").errors.length, 0);
+  assert.equal((await start(appWith(broken), "build")).errors.length, 1);
+  assert.equal((await start(appWith(broken), "serve")).errors.length, 0);
 });

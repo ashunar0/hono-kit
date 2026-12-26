@@ -101,7 +101,7 @@ if (command === "init") {
 }
 // prepare だけが oxc-parser を使う。init は依存を読み込まずに動く（依存を入れる前に打つ）
 else if (command === "prepare")
-  (await import("./prepare.mjs")).prepare({
+  await (await import("./prepare.mjs")).prepare({
     watch: args.includes("--watch"),
   });
 else die(`${usage} / hnk prepare [--watch]`);

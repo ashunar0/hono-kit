@@ -76,7 +76,7 @@ export const createWorker = <Body = never>(options: {
         if (!crons) return;
 
         const due = crons.filter((cron) => cron.schedule === controller.cron);
-        // hnk prepare compares src/crons with wrangler.jsonc, so this is a trigger added by hand (the dashboard)
+        // hnk prepare compares src/crons with wrangler.jsonc or cloudflare.config.ts, so this is a trigger added by hand (the dashboard)
         if (due.length === 0 && !scheduled)
           throw new Error(`No cron in src/crons has the schedule "${controller.cron}"`);
         const failed = (
