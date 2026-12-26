@@ -2,6 +2,16 @@
 
 What changed in each version of hono-kit, and how to rewrite an app for what breaks. Versions before 0.6.0 are not listed.
 
+## 0.24.0
+
+### Breaking for apps that change an array or an object at module scope
+
+- Lint `hnk/no-module-scope-state` also stops a `const` array or object literal at module scope that a function in the same file changes: `list.push(x)`, `cache[key] = x`, `delete cache[key]`, `Object.assign(cache, ...)`. It is shared across concurrent requests, like the `let` and the `new Map()` the rule already stopped. Make it inside the function, or take it as an argument. A list that is only read, and a table built while the module loads, are fine
+
+### Added
+
+- The docs say how to turn `hnk/no-module-scope-state` and `hnk/no-clock-outside-app-entry` off for UI components copied into the app (`src/components/ui/**`), and why not for all of `src/components/` ([docs/rules.md](https://github.com/ashunar0/hono-kit/blob/main/packages/hono-kit/docs/rules.md))
+
 ## 0.23.0
 
 ### Breaking for apps with a `cloudflare.config.ts` that differs from `src/crons` or `src/jobs`
