@@ -23,6 +23,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./client": "./src/client.ts",
     "./result": "./src/result.ts",
     "./failures": "./src/failures.ts",
     "./openapi": "./src/openapi.ts",
@@ -41,6 +42,10 @@
       ".": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
+      },
+      "./client": {
+        "types": "./dist/client.d.ts",
+        "default": "./dist/client.js"
       },
       "./result": {
         "types": "./dist/result.d.ts",

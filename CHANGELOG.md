@@ -52,6 +52,10 @@ What changed in each version of hono-kit, and how to rewrite an app for what bre
 - A guard's failure may have `details`
 - A failure that a guard and the handler both declare is listed once in the OpenAPI document, not twice
 
+### Added
+
+- `createClient<AppType>(url, options)` in `hono-kit/client`: Hono's `hc`, answering `{ data, error }` instead of a `Response`. `error.code` tells the declared failures apart, with the `status` and `details` of each. A response that is not the API's, a lost connection and an abort are errors with codes of their own, not exceptions ([docs/client.md](https://github.com/ashunar0/hono-kit/blob/main/packages/hono-kit/docs/client.md))
+
 ## 0.21.0
 
 ### Added
