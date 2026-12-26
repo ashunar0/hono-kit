@@ -17,8 +17,27 @@ The rules every file keeps. Lint stops most of them; the rest are here.
         return { currentUser: user };
       });
     ```
+  - What several guards share is a plain function that takes `c` as `Context<RegisteredEnv>` (`Context` from `hono`, `RegisteredEnv` from `hono-kit`) and returns a `Result`. A guard returns it as it is, or looks at it first:
+    ```ts
+    // src/auth.ts
+    const findCurrentMember = async (c: Context<RegisteredEnv>) => {
+      const user = await getCurrentUser(c);
+      if (user === null) return err(Unauthorized.code);
+      const member = await findMember(c.var.deps.db, user.id);
+      if (member === null) return err(NotFound.code);
+      return ok({ currentUser: user, member });
+    };
+    export const requireMember = guard({ 401: Unauthorized, 404: NotFound }, findCurrentMember);
+    export const requireOwner = guard({ 401: Unauthorized, 403: Forbidden, 404: NotFound }, async (c) => {
+      const found = await findCurrentMember(c);
+      if (found.ok && found.value.member.role !== "owner") return err(Forbidden.code);
+      return found;
+    });
+    ```
+  - `hnk/no-unused-result` sees only `err(...)` and `ok(...)` called right there. The result of a function that returns a `Result` can be dropped without an error (`await findCurrentMember(c);` alone), and a guard that does so lets the request through: always return it or look at its `ok`
   - Middleware with work to do after the handler (a log, a timer: `await next()`, then something) is not a guard: write it with `defineMiddleware` and put it in `middleware`
 - **Failures**: expected ones (not found, no permission, an external service not answering) are returned as `Result` (`err(NotFound.code)`). Unexpected ones (the DB is down) are thrown
+  - `ok`, `err`, `mapOk` and the type `Result` come from `hono-kit`, and also from `hono-kit/result`, which has nothing else and does not load Hono. Import from `hono-kit/result` in code that knows no HTTP: business rules, and what the browser or a script uses too
   - `Unauthorized`, `Forbidden` and `NotFound` are hono-kit standards. Make the others as `{ code, message } as const`. A failure does not know its status: each API and guard declares it under one (`response: { 200: invoiceSchema, 404: NotFound, 409: [NotDraft, Changed] }`), 4xx or 5xx. In one declaration a code has one status
   - A failure of an outside service (a payment, a mail that did not go out) is under 502, not 4xx: monitoring counts 5xx as the server's side
   - **Details**: when the client needs the numbers behind a failure to show it (the budget and what was spent, the stock left), add `details: z.object({ ... })` to it. That failure is then always returned as `{ code, details }`: the function that found it returns `err({ code: OverBudget.code, details: { budget, spent } })`, and the handler returns it as it is (`if (!result.ok) return result`). The response is `{ error: { code, message, details } }`, and the client's type knows the shape of `details` once it has checked the `code`. Do not make the client read the numbers again in another request: they may have changed, and it would repeat the rule.
