@@ -2,6 +2,17 @@
 
 What changed in each version of hono-kit, and how to rewrite an app for what breaks. Versions before 0.6.0 are not listed.
 
+## 0.23.0
+
+### Breaking for apps with a `cloudflare.config.ts` that differs from `src/crons` or `src/jobs`
+
+- `hnk prepare` and `honoKit()` compare `src/crons` and `src/jobs` with `worker.triggers` of `cloudflare.config.ts` too, not only with `wrangler.jsonc`. When they differ, `hnk prepare` (so `pnpm install`, where it is the `postinstall`) and `vite build` stop. Each of these was a cron or a job that never runs, or a failing job dropped without a log. Do what the message says:
+  - a cron of `src/crons` is not in the config: add `triggers.scheduled({ schedule: "..." })`
+  - a `triggers.scheduled` has no cron in `src/crons`: remove it, or add the cron
+  - `src/jobs` has jobs, but no `triggers.queue` has `maxRetries` of 3 or more: write it on the queue that runs them
+
+  The config is loaded with the `cf` installed in the app, always with `mode: "production"`. When it cannot be loaded, `src/routes.gen.ts` is still written, with a warning that the triggers were not compared
+
 ## 0.22.1
 
 ### Fixed
