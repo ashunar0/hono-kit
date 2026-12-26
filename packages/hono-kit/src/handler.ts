@@ -80,6 +80,8 @@ export type HandlerOptions = {
    * Left out: a page, which returns a Response
    */
   response?: { readonly 200: AnySchema } & FailureMap;
+  /** Until 0.21 the failures were a list here. One left behind is a type error that says so */
+  failures?: "Remove failures: write each one under its status in response, e.g. response: { 200: schema, 404: NotFound }";
 };
 
 const INPUTS = ["param", "query", "header", "cookie", "json"] as const;
@@ -151,6 +153,13 @@ type ResponseMistakes<O> = O extends { response: infer R }
   ? { readonly response: FailureMapMistakes<R, 200> }
   : unknown;
 
+/**
+ * What the handler receives. When a part of the options does not fit HandlerOptions (a kind left in a failure), TS
+ * takes O as HandlerOptions itself, and what auth and the input give is lost. any there, so that only the wrong part
+ * is underlined, not what the handler does with c
+ */
+type Received<O, T> = HandlerOptions extends O ? any : T;
+
 declare const HANDLER_DECLARATION: unique symbol;
 
 /**
@@ -207,11 +216,16 @@ const respond = async (
  * );
  * ```
  */
-export const createHandler = <const O extends HandlerOptions>(
-  options: O & AuthSetsCurrentUser<O> & ResponseMistakes<O>,
+export const createHandler = <
+  const O extends HandlerOptions,
+  // auth on its own, so that it is still checked as written when another part of the options is wrong (see Received)
+  const A extends HandlerOptions["auth"],
+>(
+  options: O & { auth: A } & AuthSetsCurrentUser<{ auth: A }> &
+    ResponseMistakes<O>,
   handler: (
-    c: HandlerContext<O>,
-    input: HandlerInput<O>,
+    c: Received<O, HandlerContext<O>>,
+    input: Received<O, HandlerInput<O>>,
   ) => MaybePromise<HandlerReturn<O>>,
 ): CreatedHandler<HandlerDeclaration<O>> => {
   const { auth, middleware = [], response } = options as HandlerOptions;

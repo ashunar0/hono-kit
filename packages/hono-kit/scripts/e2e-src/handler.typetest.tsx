@@ -17,6 +17,7 @@ import {
   requireAuth,
   requireSameOrigin,
   type CurrentUser,
+  type HandlerOptions,
   type RegisteredEnv,
 } from "hono-kit";
 import type { Context } from "hono";
@@ -159,6 +160,85 @@ createHandler(
 // @ts-expect-error guard の宣言でも同じ
 guard({ 409: Old }, () => undefined);
 
+// 0.21 までの failures が残っていたら、そこで止まる
+createHandler(
+  {
+    auth: requireAuth,
+    response: { 200: ticket },
+    // @ts-expect-error failures を消して、response に番号と書く
+    failures: [NotFound],
+  },
+  async () => ({ id: "x" }),
+);
+// ページでも同じ
+createHandler(
+  {
+    auth: requireAuth,
+    // @ts-expect-error failures を消す
+    failures: [NotFound],
+  },
+  async (c) => c.body(null),
+);
+
+// response が間違っているとき、エラーは間違っている行だけに出る。auth にも、c と入力を使う handler の中にも出ない
+createHandler(
+  {
+    auth: requireAuth,
+    param: z.object({ id: z.string() }),
+    // @ts-expect-error kind を消す
+    response: { 200: ticket, 409: Old },
+  },
+  async (c, { param }) => {
+    if (param.id === "") return err(Old.code);
+    return { id: c.var.currentUser.id };
+  },
+);
+createHandler(
+  {
+    auth: [requireSameOrigin(() => "https://example.com"), requireAuth],
+    // @ts-expect-error 配列の中の kind を消す
+    response: { 200: ticket, 409: [Full, Old] },
+  },
+  async (c) => ({ id: c.var.currentUser.id }),
+);
+createHandler(
+  {
+    auth: requireAuth,
+    // @ts-expect-error 200 の下にスキーマを書く
+    response: ticket,
+    // @ts-expect-error failures を消す
+    failures: [NotFound],
+  },
+  async (c) => {
+    if (c.var.currentUser.id === "") return err(NotFound.code);
+    return ok({ id: c.var.currentUser.id });
+  },
+);
+createHandler(
+  {
+    auth: requireAuth,
+    // @ts-expect-error 201 に失敗は書けない
+    response: { 200: ticket, 201: NotFound },
+  },
+  async (c) => ({ id: c.var.currentUser.id }),
+);
+createHandler(
+  {
+    auth: requireAuth,
+    // @ts-expect-error 同じ code を 2 つの番号には書けない
+    response: { 200: ticket, 404: NotFound, 409: [Full, NotFound] },
+  },
+  async (c) => ({ id: c.var.currentUser.id }),
+);
+createHandler(
+  {
+    auth: requireAuth,
+    // @ts-expect-error 失敗の番号にスキーマは書けない
+    response: { 200: ticket, 404: ticket },
+  },
+  async (c) => ({ id: c.var.currentUser.id }),
+);
+
 // スプレッドで足した失敗も、型から抜けない
 const common = { 404: NotFound } as const;
 createHandler({ auth: requireAuth, response: { ...common, 200: ticket, 409: Full } }, async () =>
@@ -266,6 +346,37 @@ createHandler(
   { auth: [sameOrigin, tracing] },
   async (c) => c.body(null),
 );
+// auth が間違っていれば、auth の行にエラーが出る。response も間違っていれば、両方に出る
+createHandler(
+  {
+    // @ts-expect-error currentUser を決めない
+    auth: tracing,
+    response: { 200: ticket },
+  },
+  async () => ({ id: "x" }),
+);
+createHandler(
+  {
+    // @ts-expect-error 型のない middleware
+    auth: defineMiddleware(async (_c, next) => next()),
+    response: { 200: ticket },
+  },
+  async () => ({ id: "x" }),
+);
+createHandler(
+  {
+    // @ts-expect-error currentUser を決めない
+    auth: tracing,
+    // @ts-expect-error kind を消す
+    response: { 200: ticket, 409: Old },
+  },
+  async () => ({ id: "x" }),
+);
+// 型を HandlerOptions に広げた変数では、auth が何を決めるかわからない
+const widened: HandlerOptions = { auth: tracing };
+// @ts-expect-error auth の Env が any になる
+createHandler(widened, async (c) => c.body(null));
+
 // @ts-expect-error 空の配列は、誰が呼べるかを決めていない
 createHandler({ auth: [] }, async (c) => c.body(null));
 createHandler(
