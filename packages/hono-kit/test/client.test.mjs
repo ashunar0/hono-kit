@@ -1,5 +1,5 @@
 /**
- * hono-kit/client の createClient。通信と URL は hc のまま、返るものだけが { data, error } になる。
+ * hono-kit/client の createClient。通信は hc のまま、param の値を URL エンコードし、返るものを { data, error } にする。
  * サーバーは素の Hono で、hono-kit と同じ形の失敗（{ error: { code, message, details? } }）を返す。型は e2e の client.typetest.ts
  */
 import { test } from "node:test";
@@ -56,13 +56,102 @@ test("宣言した失敗は error。status と details が付く", async () => {
   });
 });
 
-test("リクエストを送らないもの（$url、$path、$ws）は hc のまま", () => {
+test("リクエストを送らないもの（$url、$path、$ws）は、返るものが hc のまま", () => {
   const opened = [];
   const ws = createClient("http://x", { webSocket: (url) => (opened.push(url), "socket") });
   assert.equal(String(api.events[":id"].$url({ param: { id: "a" } })), "http://x/events/a");
   assert.equal(api.events[":id"].$path({ param: { id: "a" } }), "/events/a");
   assert.equal(ws.events.$ws(), "socket");
   assert.deepEqual(opened, ["ws://x/events"]);
+});
+
+// /materials/:id のほかに、値を間違って埋め込むと届いてしまうパスを並べる
+const materials = new Hono()
+  .get("/api/groups", (c) => c.json("groups"))
+  .get("/api/materials", (c) => c.json("all"))
+  .get("/api/materials/:id/meta", (c) => c.json("meta"))
+  .get("/api/materials/:id", (c) => c.json(c.req.param()))
+  .get("/api/pages/:n{[0-9]+}", (c) => c.json(c.req.param()))
+  .get("/api/pages/:n{[0-9]+}/meta", (c) => c.json("meta"))
+  .get("/api/files", (c) => c.json("all"))
+  .get("/api/files/:path{.+}", (c) => c.json(c.req.param()))
+  .get("/api/tags/:tag?", (c) => c.json(c.req.param()));
+
+/** materials の client と、送った URL のパス */
+const recording = () => {
+  const paths = [];
+  const { api } = createClient("http://x", {
+    fetch: (input, init) => {
+      const request = new Request(input, init);
+      const { pathname, search, hash } = new URL(request.url);
+      paths.push(pathname + search + hash);
+      return materials.request(request);
+    },
+  });
+  return { api, paths };
+};
+
+const PLAIN = ["a", "日本 語", "%", "%25", "a%2Fb", "%2e%2e", "a?x=1", "a#b", "a+b&c=d", "$&", ":id", "...", "a\\b", "é"];
+
+test("param の値はエンコードされ、サーバーで元の文字列に戻る。$url、$path、$ws も同じパスになる", async () => {
+  const { api, paths } = recording();
+  const opened = [];
+  const ws = createClient("http://x", { webSocket: (url) => void opened.push(url) });
+  for (const id of [...PLAIN, "a/b", "../groups", "a/meta", "/"]) {
+    const args = { param: { id } };
+    const path = `/api/materials/${encodeURIComponent(id)}`;
+    assert.deepEqual(await api.materials[":id"].$get(args), { data: { id }, error: null });
+    assert.equal(paths.at(-1), path);
+    assert.equal(api.materials[":id"].$path(args), path);
+    assert.equal(api.materials[":id"].$url(args).href, `http://x${path}`);
+    ws.api.materials[":id"].$ws(args);
+    assert.equal(opened.at(-1), `ws://x${path}`);
+    assert.deepEqual(args, { param: { id } });
+  }
+});
+
+test("複数の区間にまたがる param（:path{.+}）は、/ を残して区間ごとにエンコードする", async () => {
+  const { api, paths } = recording();
+  const file = api.files[":path{.+}"];
+  for (const path of [...PLAIN, "a/b/c.png", "日本 語/a%2Fb/x?y", "a//b", "a/"]) {
+    assert.deepEqual(await file.$get({ param: { path } }), { data: { path }, error: null });
+    assert.equal(paths.at(-1), `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`);
+    assert.equal(file.$path({ param: { path } }), paths.at(-1));
+  }
+});
+
+test("正規表現の付いた param でも、/ に一致しないものは / をエンコードする", async () => {
+  const { api, paths } = recording();
+  assert.deepEqual((await api.pages[":n{[0-9]+}"].$get({ param: { n: "1" } })).data, { n: "1" });
+  const { error } = await api.pages[":n{[0-9]+}"].$get({ param: { n: "1/meta" } });
+  assert.equal(error.status, 404);
+  assert.equal(paths.at(-1), "/api/pages/1%2Fmeta");
+});
+
+test("別の URL になる param の値は送らず INVALID_PARAM。$url、$path、$ws は例外にする", async () => {
+  const { api, paths } = recording();
+  const cases = [
+    ...["", ".", "..", "\ud800", undefined, null].map((id) => [api.materials[":id"], { id }]),
+    ...["", ".", "..", "../groups", "a/../../groups", "a/."].map((path) => [api.files[":path{.+}"], { path }]),
+    ...["", ".."].map((tag) => [api.tags[":tag?"], { tag }]),
+  ];
+  for (const [endpoint, param] of cases) {
+    const { data, error } = await endpoint.$get({ param });
+    const label = JSON.stringify(param);
+    assert.equal(data, null, label);
+    assert.equal(error?.code, "INVALID_PARAM", label);
+    assert.match(error.message, /"(id|path|tag)"/);
+    assert.equal("status" in error, false);
+    for (const method of ["$url", "$path", "$ws"]) assert.throws(() => endpoint[method]({ param }), TypeError, label);
+  }
+  assert.deepEqual(paths, []);
+});
+
+test("省略できる param（:tag?）の undefined は、その区間を省く", async () => {
+  const { api, paths } = recording();
+  assert.deepEqual((await api.tags[":tag?"].$get({ param: { tag: undefined } })).data, {});
+  assert.deepEqual((await api.tags[":tag?"].$get({ param: { tag: "a/b" } })).data, { tag: "a/b" });
+  assert.deepEqual(paths, ["/api/tags", "/api/tags/a%2Fb"]);
 });
 
 test("client や途中のパスを await しても、リクエストは送られない", async () => {

@@ -1,6 +1,7 @@
 /**
  * The client of the app's API for the browser: Hono's hc, answering `{ data, error }` instead of a Response.
- * hc still builds the URLs and sends the requests. Only what a request answers is changed here.
+ * hc still builds the URLs and sends the requests. What is changed here is what a request answers, and the values of
+ * param: hc puts them in the URL as they are, so "../groups" would reach another API.
  * This runs in the browser, so it imports nothing but hono/client (no schemas, no server code)
  */
 import type { Hono } from "hono";
@@ -36,8 +37,23 @@ export type Aborted = {
   cause: unknown;
 };
 
+/**
+ * Not sent: a value of param no URL can hold. An empty one, "." and ".." make the URL of another API (encoded or not),
+ * and a broken surrogate pair cannot be encoded
+ */
+export type InvalidParam = {
+  code: "INVALID_PARAM";
+  message: string;
+  status?: undefined;
+};
+
 /** The errors any request may end in, besides the failures its endpoint declares */
-export type CommonError = InternalError | UnexpectedResponse | NetworkError | Aborted;
+export type CommonError =
+  | InternalError
+  | UnexpectedResponse
+  | NetworkError
+  | Aborted
+  | InvalidParam;
 
 type ContentlessSuccess = 204 | 205;
 
@@ -72,7 +88,7 @@ export type Reply<R> =
   | { data: null; error: FailureOf<R> | CommonError };
 
 /**
- * hc's client with every request answering a Reply. What sends no request ($url, $path, $ws) is hc's own.
+ * hc's client with every request answering a Reply. What sends no request ($url, $path, $ws) has hc's own type.
  * The name is looked at first: asking of every path whether it is a function makes a large API slow to check
  */
 export type Client<T> = {
@@ -145,19 +161,78 @@ const toThrownReply = (thrown: unknown, signal: AbortSignal | null | undefined) 
   };
 };
 
+/** The params in a path (`:id`, `:id?`, `:path{.+}`), by name */
+const paramsIn = (path: string) =>
+  new Map(
+    path.split("/").flatMap((segment) => {
+      const found = /^:([^{?]+)(?:\{(.+)\})?(\?)?$/.exec(segment);
+      return found
+        ? [[found[1], { pattern: found[2], optional: found[3] === "?" }] as const]
+        : [];
+    }),
+  );
+
+/**
+ * The value as it goes in the URL, or undefined when no URL can hold it. A slash stays only where the param takes
+ * several segments (`:path{.+}`, from [...path]): then each segment is encoded, as href does
+ */
+const encodeParam = (value: string, pattern: string | undefined) => {
+  const spans = pattern !== undefined && new RegExp(`^(?:${pattern})$`, "s").test(value);
+  const segments = spans ? value.split("/") : [value];
+  if (value === "" || segments.includes(".") || segments.includes("..")) return undefined;
+  try {
+    return segments.map((segment) => encodeURIComponent(segment)).join("/");
+  } catch {
+    return undefined;
+  }
+};
+
+/** The param to give to hc, or the message about the first value no URL can hold */
+const encodeParams = (path: string, given: Record<string, unknown>) => {
+  const params = paramsIn(path);
+  const encoded = { ...given };
+  for (const [name, value] of Object.entries(given)) {
+    const param = params.get(name);
+    if (!param || (param.optional && value === undefined)) continue;
+    const text = value == null ? undefined : encodeParam(String(value), param.pattern);
+    if (text === undefined) {
+      return `The param "${name}" cannot be put in the URL: ${JSON.stringify(value)}`;
+    }
+    encoded[name] = text;
+  }
+  return encoded;
+};
+
+type HcArgs = { param?: Record<string, unknown> };
 type HcNode = ((...args: unknown[]) => unknown) & Record<string, unknown>;
 
-/** Follows hc's own proxy (`api.events[":id"].$get`) and changes only the calls that send a request: those are promises */
-const wrap = (node: HcNode, options: ClientRequestOptions | undefined): HcNode =>
+/**
+ * Follows hc's own proxy (`api.events[":id"].$get`). path is the base URL and what was followed. Changes the param
+ * of every call, and the answer of those that send a request: those are promises
+ */
+const wrap = (
+  node: HcNode,
+  path: string,
+  options: ClientRequestOptions | undefined,
+): HcNode =>
   new Proxy(node, {
     get: (target, key) => {
       const next = Reflect.get(target, key) as HcNode | undefined;
-      return next && wrap(next, options);
+      return next && wrap(next, `${path}/${String(key)}`, options);
     },
-    apply: (target, _this, args: [unknown?, ClientRequestOptions?]) => {
-      const sent = target(...args);
+    apply: (target, _this, [args, ...rest]: [HcArgs?, ClientRequestOptions?]) => {
+      const param = args?.param && encodeParams(path, args.param);
+      if (typeof param === "string") {
+        // These answer no { data, error }, and throw for a URL that cannot be made, as new URL() does
+        if (/\/\$(?:url|path|ws)$/.test(path)) throw new TypeError(param);
+        return Promise.resolve({
+          data: null,
+          error: { code: "INVALID_PARAM", message: param },
+        });
+      }
+      const sent = target(args && { ...args, param }, ...rest);
       if (!(sent instanceof Promise)) return sent;
-      const signal = args[1]?.init?.signal ?? options?.init?.signal;
+      const signal = rest[0]?.init?.signal ?? options?.init?.signal;
       return (sent as Promise<Response>)
         .then(toReply)
         .catch((thrown: unknown) => toThrownReply(thrown, signal));
@@ -175,6 +250,6 @@ export const createClient = <
   baseUrl: Prefix,
   options?: ClientRequestOptions,
 ) =>
-  wrap(hc<T, Prefix>(baseUrl, options) as HcNode, options) as Client<
+  wrap(hc<T, Prefix>(baseUrl, options) as HcNode, baseUrl, options) as Client<
     ReturnType<typeof hc<T, Prefix>>
   >;

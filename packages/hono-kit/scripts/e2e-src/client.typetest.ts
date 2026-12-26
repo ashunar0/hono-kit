@@ -47,6 +47,7 @@ export async function join() {
       | "UNEXPECTED_RESPONSE"
       | "NETWORK_ERROR"
       | "ABORTED"
+      | "INVALID_PARAM"
     >;
     error.message satisfies string;
     if (error.code === "EVENT_FULL") {
