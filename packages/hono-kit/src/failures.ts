@@ -17,6 +17,8 @@ export type Failure<K extends string = string> = {
   readonly code: K;
   readonly message: string;
   readonly details?: StandardSchema<any, any>;
+  /** Until 0.21 a failure had a kind, which decided its status. One left behind is a type error that says so */
+  readonly kind?: "Remove kind: the status is written where the failure is declared, e.g. response: { 409: ... }";
 };
 
 export const Unauthorized = {

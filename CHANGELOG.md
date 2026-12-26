@@ -17,7 +17,7 @@ What changed in each version of hono-kit, and how to rewrite an app for what bre
   createHandler({ auth, response: { 200: eventSchema, 404: NotFound, 409: EventFull } }, ...);
   ```
 
-  The statuses the kinds had: `unauthenticated` 401, `forbidden` 403, `notFound` 404, `conflict` 409, `unprocessable` 422, `upstream` 502. Remove every `kind`: one left behind is not an error, and does nothing
+  The statuses the kinds had: `unauthenticated` 401, `forbidden` 403, `notFound` 404, `conflict` 409, `unprocessable` 422, `upstream` 502. Remove every `kind`: declaring a failure that still has one is a type error
 - **`guard` takes failures by status and a function that returns**, instead of a list and a middleware. What it returns is in `c.var`, and its type comes from there; `err(code)` turns away; nothing lets through. An undeclared failure is now a type error. The type `Guard<M, E>` is now `Guard<F, V>` (the failures, the variables)
 
   ```ts

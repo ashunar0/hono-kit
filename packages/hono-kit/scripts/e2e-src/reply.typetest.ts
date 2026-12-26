@@ -139,5 +139,8 @@ export const ownStatus = createEndpoint(
   async (_c, reply) => (Math.random() > 0.5 ? reply.failure("GONE") : reply.failure("NOT_FOUND")),
 );
 
+// @ts-expect-error kind（0.21 まで）が残った失敗は書けない
+errorResponses({ 409: { code: "OLD", kind: "conflict", message: "Old" } });
+
 // @ts-expect-error 番号のない失敗は、番号のキーの下に書く
 errorResponses(NotFound);

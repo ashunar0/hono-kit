@@ -144,6 +144,21 @@ createHandler(
   { auth: requireAuth, response: { 200: ticket, 404: NotFound, 409: [Full, NotFound] } },
   async () => ({ id: "x" }),
 );
+// kind（0.21 まで）が残った失敗は、宣言に書けない
+const Old = { code: "OLD", kind: "conflict", message: "Old" } as const;
+createHandler(
+  // @ts-expect-error kind を消す
+  { auth: requireAuth, response: { 200: ticket, 409: Old } },
+  async () => ({ id: "x" }),
+);
+createHandler(
+  // @ts-expect-error 配列の中でも同じ
+  { auth: requireAuth, response: { 200: ticket, 409: [Full, Old] } },
+  async () => ({ id: "x" }),
+);
+// @ts-expect-error guard の宣言でも同じ
+guard({ 409: Old }, () => undefined);
+
 // スプレッドで足した失敗も、型から抜けない
 const common = { 404: NotFound } as const;
 createHandler({ auth: requireAuth, response: { ...common, 200: ticket, 409: Full } }, async () =>
