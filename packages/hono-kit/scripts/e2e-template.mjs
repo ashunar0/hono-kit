@@ -111,7 +111,7 @@ for (const template of ["workers", "node"]) {
   const lintConfig = JSON.parse(fs.readFileSync(oxlintrc, "utf8"));
   lintConfig.rules["typescript/no-deprecated"] = [
     "error",
-    { allow: [{ from: "package", name: "createEndpoint", package: "hono-kit" }] },
+    { allow: ["createEndpoint"] },
   ];
   fs.writeFileSync(oxlintrc, JSON.stringify(lintConfig, null, 2));
   // テストが request に渡す bindings。workers は D1 の入った env、node は無し
