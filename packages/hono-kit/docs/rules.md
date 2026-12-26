@@ -70,16 +70,19 @@ The rules every file keeps. Lint stops most of them; the rest are here.
 - **Returning**: an API (a handler with `response`) returns the success as it is (`return invoiceResponse(invoice)`), and a failure as `err(code)` (`err({ code, details })` for one that declares details). A function's `Result` is returned as it is too, ok or not. `ok()` is for the functions a handler calls, not for the handler. Neither takes a status: success is always 200, a failure has the one it is declared under in `response`. The success body is checked against `response` while it runs: a key the schema does not have is left out (a row passed as it is does not send its password hash), and a body that does not match is a 500, since the types missed a bug. Create and update return the thing as its GET shows it; delete returns `{ ok: true }`. A file (an R2 object, an upload) or a redirect is not an API's answer: write a handler without `response` and return `c.body(body, 200, { "Content-Type": ... })` or `c.redirect(location, 303)`. A `next` from the query is checked by the app before it redirects, so it cannot send people to another site
 - **Lists**: a paged list uses these parts (whether a list is paged is up to the app): routes use `pageQuerySchema(filters)` / `pageResponseSchema(item)` / `pageResponse(page, map)` from `hono-kit`. The read takes a `PageQuery`, reads `limit + 1` rows and returns `toPage(...)` from `hono-kit/page`. The cursor compares with `lt` for a newest-first list and `gt` for an oldest-first one
 - **Module scope**: keep no changing values there (`let`, a `Map`, an array you push to). One Worker (or one Node process) serves concurrent requests, so it would be shared across them (`hnk/no-module-scope-state`). A dummy in tests that collects what was sent takes its array from the test
-  - UI components copied into the app (hisui, shadcn/ui) may keep such values for the browser, like which popup is open, and lint stops them. Turn the rule off for the directory they are copied to, in `.oxlintrc.json`:
+  - UI components copied into the app (hisui, shadcn/ui) may keep such values for the browser, like which popup is open, or read the clock there, like a date picker that opens at this year, and lint stops them. Turn the two rules off for the directory they are copied to, in `.oxlintrc.json`:
     ```json
     "overrides": [
       {
         "files": ["src/components/ui/**"],
-        "rules": { "hnk/no-module-scope-state": "off" }
+        "rules": {
+          "hnk/no-module-scope-state": "off",
+          "hnk/no-clock-outside-app-entry": "off"
+        }
       }
     ]
     ```
-    Never for all of `src/components/`: the app's own components are drawn on the server too, where a value at module scope is shared across requests
+    Never for all of `src/components/`: the app's own components are drawn on the server too, where a value at module scope is shared across requests and the time comes from `now`
 - **Optional input**: `undefined` in input, `null` in the DB. Normalize with `?? null` before writing
 - **Tests**: use the real local database (D1, or an in-memory SQLite on Node). HTTP via `request(user, method, path, body, at)` from `test/fixtures.ts`; pass `at` whenever the answer depends on the date. The database is shared by the tests in a file, so a test that reads a list uses its own user (`someone()`), not `alice`. Helpers that several tests share (a book with stock, a shipped order) go in `test/`, next to `fixtures.ts`, not in a resource's folder: other resources may not read it
   - To start every test from the same rows instead (a test that reads everyone's rows, or a count), add [hono-stack-test](https://github.com/ashunar0/hono-stack/tree/main/packages/test) with `pnpm add -D "github:ashunar0/hono-stack#<tag>&path:/packages/test"`. It puts the rows and the AUTOINCREMENT counters back to how the migrations left them. At the end of `test/apply-migrations.ts`, with `beforeEach` from `vitest`:
