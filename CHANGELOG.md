@@ -43,6 +43,7 @@ What changed in each version of hono-kit, and how to rewrite an app for what bre
 
 ### Added
 
+- `createClient<AppType>(url, options)` in `hono-kit/client`: Hono's `hc`, answering `{ data, error }` instead of a `Response`. `error.code` tells the declared failures apart, with the `status` and `details` of each. A response that is not the API's, a lost connection and an abort are errors with codes of their own, not exceptions ([docs/client.md](https://github.com/ashunar0/hono-kit/blob/main/packages/hono-kit/docs/client.md))
 - Lint `hnk/no-unused-result` stops an `err(...)` or `ok(...)` whose value is not used (`if (...) err(Forbidden.code);`): a guard that forgets `return` lets the request through. It is in `lint/recommended.json`, so an existing app gets it by updating
 
 ### Changed
@@ -51,10 +52,6 @@ What changed in each version of hono-kit, and how to rewrite an app for what bre
 - When a guard and the handler have the same code under different statuses, each answers with its own. `hc` and the OpenAPI document show both
 - A guard's failure may have `details`
 - A failure that a guard and the handler both declare is listed once in the OpenAPI document, not twice
-
-### Added
-
-- `createClient<AppType>(url, options)` in `hono-kit/client`: Hono's `hc`, answering `{ data, error }` instead of a `Response`. `error.code` tells the declared failures apart, with the `status` and `details` of each. A response that is not the API's, a lost connection and an abort are errors with codes of their own, not exceptions ([docs/client.md](https://github.com/ashunar0/hono-kit/blob/main/packages/hono-kit/docs/client.md))
 
 ## 0.21.0
 
