@@ -1,7 +1,5 @@
 import type { Context } from "hono";
-import { defineMiddleware } from "hono/handler";
-import { guard } from "./endpoint.js";
-import { fail } from "./failure.js";
+import { guard, type Guard } from "./endpoint.js";
 import { Forbidden, Unauthorized } from "./failures.js";
 import type {
   DepsVariables,
@@ -9,6 +7,7 @@ import type {
   RegisteredDeps,
   RegisteredEnv,
 } from "./register.js";
+import { err } from "./result.js";
 
 /**
  * Who may call an endpoint: `requireAuth`, `optionalAuth` and `allowAnonymous`, and who is signed in (`CurrentUser`).
@@ -74,32 +73,25 @@ export const getCurrentUser = async (c: {
 /**
  * Requires sign-in: `auth: requireAuth`. It reads the session with deps' sessionUser,
  * turns away a signed-out request with 401, and sets currentUser for the handler.
- * Unauthorized is added to responses automatically
+ * Unauthorized is added to responses automatically.
+ * The type is written out so the published .d.ts keeps CurrentUser instead of resolving it without the app's deps
  */
-export const requireAuth = guard(
-  [Unauthorized],
-  defineMiddleware<{ Variables: { currentUser: CurrentUser } & DepsVariables }>(
-    async (c, next) => {
-      const user = await getCurrentUser(c);
-      if (user === null) throw fail(Unauthorized);
-
-      c.set("currentUser", user);
-      await next();
-    },
-  ),
-);
+export const requireAuth: Guard<
+  { readonly 401: typeof Unauthorized },
+  { currentUser: CurrentUser }
+> = guard({ 401: Unauthorized }, async (c) => {
+  const user = await getCurrentUser(c);
+  if (user === null) return err(Unauthorized.code);
+  return { currentUser: user };
+});
 
 /**
  * Lets everyone through and sets who is signed in: `auth: optionalAuth`. currentUser is the CurrentUser, or null when signed out.
  * For a page anyone may see that shows a little more to a signed-in user (and for its layout, which reads c.var.currentUser).
  * An endpoint that never looks at currentUser takes allowAnonymous instead, so the session is not read for nothing
  */
-export const optionalAuth = defineMiddleware<{
-  Variables: { currentUser: CurrentUser | null } & DepsVariables;
-}>(async (c, next) => {
-  c.set("currentUser", await getCurrentUser(c));
-  await next();
-});
+export const optionalAuth: Guard<{}, { currentUser: CurrentUser | null }> =
+  guard({}, async (c) => ({ currentUser: await getCurrentUser(c) }));
 
 /**
  * Lets only a page of the app's own site call: the request's `Origin` must be that of `site`, else 403.
@@ -108,15 +100,13 @@ export const optionalAuth = defineMiddleware<{
  * What sends no `Origin` (curl, a page the browser opens) is turned away too.
  * site is the URL people open, not the request's own: behind a proxy the two differ
  */
-export const requireSameOrigin = (site: (env: RegisteredBindings) => string) =>
-  guard(
-    [Forbidden],
-    defineMiddleware<{ Variables: {} }>(async (c, next) => {
-      if (c.req.header("Origin") !== new URL(site(c.env as RegisteredBindings)).origin)
-        throw fail(Forbidden);
-      await next();
-    }),
-  );
+export const requireSameOrigin = (
+  site: (env: RegisteredBindings) => string,
+): Guard<{ readonly 403: typeof Forbidden }> =>
+  guard({ 403: Forbidden }, (c) => {
+    if (c.req.header("Origin") !== new URL(site(c.env)).origin)
+      return err(Forbidden.code);
+  });
 
 /**
  * The Env of what draws around a page: a layout and the handler of _not-found.tsx (`Context<PageEnv>`).
@@ -140,9 +130,6 @@ export const setCurrentUserForNotFound = async (c: Context): Promise<void> => {
  * Says explicitly that no auth is required: `auth: allowAnonymous`. Lets everyone through, and currentUser is null.
  * grep it to list every endpoint anyone may call
  */
-export const allowAnonymous = defineMiddleware<{
-  Variables: { currentUser: null };
-}>(async (c, next) => {
-  c.set("currentUser", null);
-  await next();
-});
+export const allowAnonymous: Guard<{}, { currentUser: null }> = guard({}, () => ({
+  currentUser: null,
+}));

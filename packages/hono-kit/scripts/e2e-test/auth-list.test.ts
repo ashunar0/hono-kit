@@ -2,22 +2,21 @@ import {
   allowAnonymous,
   createApp,
   createHandler,
+  err,
   guard,
   NotFound,
-  ok,
   registerEndpoint,
   requireAuth,
   requireSameOrigin,
 } from "hono-kit";
 import { openapiDocument } from "hono-kit/openapi";
-import { defineMiddleware } from "hono/handler";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { makeDeps } from "#/main";
 import { env } from "./bindings";
 import { alice } from "./fixtures";
 
-const response = z.object({ id: z.string() });
+const response = { 200: z.object({ id: z.string() }) };
 
 /** An app with these endpoints, signed in as alice. sessionUser counts how often the session was read */
 const appWith = (sessionUser = vi.fn(() => Promise.resolve(alice))) => {
@@ -29,7 +28,7 @@ const appWith = (sessionUser = vi.fn(() => Promise.resolve(alice))) => {
     app,
     "GET",
     "/live",
-    createHandler({ auth: [sameOrigin, requireAuth], response }, (c) => ok({ id: c.var.currentUser.id })),
+    createHandler({ auth: [sameOrigin, requireAuth], response }, (c) => ({ id: c.var.currentUser.id })),
   );
   return { app, sessionUser };
 };
@@ -57,14 +56,10 @@ it("requireSameOrigin: another site, a look-alike or no Origin is 403, before th
 it("auth: a list runs in the order written, and stops at the first that turns away", async () => {
   const ran: string[] = [];
   const step = (name: string, pass = true) =>
-    guard(
-      [NotFound],
-      defineMiddleware<{ Variables: {} }>(async (c, next) => {
-        ran.push(name);
-        if (!pass) return c.json({}, 404);
-        await next();
-      }),
-    );
+    guard({ 404: NotFound }, () => {
+      ran.push(name);
+      if (!pass) return err(NotFound.code);
+    });
   const app = createApp();
   registerEndpoint(
     app,
@@ -72,7 +67,7 @@ it("auth: a list runs in the order written, and stops at the first that turns aw
     "/steps",
     createHandler(
       { auth: [step("a"), allowAnonymous, step("b", false), step("c")], middleware: [step("d")], response },
-      () => ok({ id: "x" }),
+      () => ({ id: "x" }),
     ),
   );
 

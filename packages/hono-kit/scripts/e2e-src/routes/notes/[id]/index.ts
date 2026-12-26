@@ -12,7 +12,7 @@ export const GET = createEndpoint(
   {
     auth: requireAuth,
     request: { param: z.object({ id: z.string() }) },
-    responses: { 200: noteResponseSchema, ...errorResponses(NotFound) },
+    responses: { 200: noteResponseSchema, ...errorResponses({ 404: NotFound }) },
   },
   async (c, reply) => {
     const { db } = c.var.deps;

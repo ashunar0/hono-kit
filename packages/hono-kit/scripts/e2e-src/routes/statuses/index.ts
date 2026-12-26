@@ -12,7 +12,7 @@ export const POST = createEndpoint(
     request: { json: z.object({ kind: z.enum(["taken", "starting", "over", "upstream"]) }) },
     responses: {
       200: z.object({ ok: z.literal(true) }),
-      ...errorResponses(Taken, Starting, OverLimit, UpstreamFailed),
+      ...errorResponses({ 409: [Taken, Starting, OverLimit], 502: UpstreamFailed }),
     },
   },
   async (c, reply) => {

@@ -1,5 +1,4 @@
-import { createEndpoint, err, errorResponses, guard, NotFound, type Result } from "hono-kit";
-import { defineMiddleware } from "hono/handler";
+import { createEndpoint, err, errorResponses, guard, httpError, NotFound, type Result } from "hono-kit";
 import { z } from "zod";
 import { allowAnonymous } from "hono-kit";
 
@@ -9,7 +8,7 @@ const ok = z.object({ ok: z.literal(true) });
 export const declared = createEndpoint(
   {
     auth: allowAnonymous,
-    responses: { 200: ok, ...errorResponses(NotFound) },
+    responses: { 200: ok, ...errorResponses({ 404: NotFound }) },
   },
   async (_c, reply) => reply.failure("NOT_FOUND"),
 );
@@ -25,7 +24,7 @@ export const none = createEndpoint(
 export const some = createEndpoint(
   {
     auth: allowAnonymous,
-    responses: { 200: ok, ...errorResponses(NotFound) },
+    responses: { 200: ok, ...errorResponses({ 404: NotFound }) },
   },
   // @ts-expect-error FORBIDDEN は宣言していない
   async (_c, reply) => reply.failure("FORBIDDEN"),
@@ -42,12 +41,11 @@ export const wrongBody = createEndpoint(
 
 const OverLimit = {
   code: "OVER_LIMIT",
-  kind: "conflict",
   message: "Over the limit",
   details: z.object({ limit: z.number() }),
 } as const;
 
-const withDetails = { 200: ok, ...errorResponses(NotFound, OverLimit) };
+const withDetails = { 200: ok, ...errorResponses({ 404: NotFound, 409: OverLimit }) };
 
 // details を宣言した失敗は { code, details } で返す。宣言していない失敗は今までどおり code だけ
 export const detailed = createEndpoint(
@@ -90,27 +88,24 @@ export const detailsOnPlain = createEndpoint(
   async (_c, reply) => reply.failure({ code: "NOT_FOUND", details: {} }),
 );
 
-const Busy = { code: "BUSY", kind: "conflict", message: "Busy" } as const;
-const Taken = { code: "TAKEN", kind: "conflict", message: "Taken" } as const;
-const busyGuard = guard(
-  [Busy],
-  defineMiddleware<{ Variables: { traceId: string } }>(async (_c, next) => next()),
-);
+const Busy = { code: "BUSY", message: "Busy" } as const;
+const Taken = { code: "TAKEN", message: "Taken" } as const;
+const busyGuard = guard({ 409: Busy }, () => ({ traceId: "t" }));
 
 // guard の失敗と handler の失敗が同じ status（どちらも 409）でも、handler は自分の失敗を返せる
 export const guardSameStatus = createEndpoint(
-  { auth: allowAnonymous, middleware: [busyGuard], responses: { 200: ok, ...errorResponses(Taken) } },
+  { auth: allowAnonymous, middleware: [busyGuard], responses: { 200: ok, ...errorResponses({ 409: Taken }) } },
   async (_c, reply) => reply.failure("TAKEN"),
 );
 
 export const guardFailureNotReturned = createEndpoint(
-  { auth: allowAnonymous, middleware: [busyGuard], responses: { 200: ok, ...errorResponses(Taken) } },
+  { auth: allowAnonymous, middleware: [busyGuard], responses: { 200: ok, ...errorResponses({ 409: Taken }) } },
   // @ts-expect-error BUSY は guard が返すもので、handler は返さない
   async (_c, reply) => reply.failure("BUSY"),
 );
 
 // 同じ status（409）に details のある失敗と無い失敗が並んでも、それぞれの形で返せる
-const sameStatus = { 200: ok, ...errorResponses(Taken, OverLimit) };
+const sameStatus = { 200: ok, ...errorResponses({ 409: [Taken, OverLimit] }) };
 
 export const sameStatusMixed = createEndpoint(
   { auth: allowAnonymous, responses: sameStatus },
@@ -126,7 +121,7 @@ const checkOver = (): Result<void, { code: typeof OverLimit.code; details: { lim
   err({ code: OverLimit.code, details: { limit: 3 } });
 
 export const sameStatusInline = createEndpoint(
-  { auth: allowAnonymous, responses: { 200: ok, ...errorResponses(Taken, OverLimit) } },
+  { auth: allowAnonymous, responses: { 200: ok, ...errorResponses({ 409: [Taken, OverLimit] }) } },
   async (_c, reply) => {
     const checked = checkOver();
     if (!checked.ok) return reply.failure(checked.error);
@@ -134,3 +129,15 @@ export const sameStatusInline = createEndpoint(
     return reply.failure("TAKEN");
   },
 );
+
+// 番号を自分で持つ失敗（httpError）は、番号のキーなしで今までどおり渡せる
+export const ownStatus = createEndpoint(
+  {
+    auth: allowAnonymous,
+    responses: { 200: ok, ...errorResponses(httpError("GONE", 410, "Gone"), { 404: NotFound }) },
+  },
+  async (_c, reply) => (Math.random() > 0.5 ? reply.failure("GONE") : reply.failure("NOT_FOUND")),
+);
+
+// @ts-expect-error 番号のない失敗は、番号のキーの下に書く
+errorResponses(NotFound);

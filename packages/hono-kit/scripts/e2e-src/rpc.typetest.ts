@@ -124,6 +124,16 @@ export async function tickets() {
   if (res.status === 404) return;
 }
 
+// guard と handler で同じ code の番号が違えば、両方の番号に出る
+export async function closeTicket() {
+  const res = await client.tickets[":id"].$delete({ param: { id: "x" } });
+
+  res.status satisfies 200 | 400 | 401 | 403 | 404 | 422;
+  if (res.status === 200) (await res.json()).ok satisfies boolean;
+  if (res.status === 403) (await res.json()).error.code satisfies "FORBIDDEN";
+  if (res.status === 404) (await res.json()).error.code satisfies "FORBIDDEN";
+}
+
 // ページは AppType に入らない
 // @ts-expect-error /members はページ
 void client.members;

@@ -8,7 +8,7 @@ const RESPONSE_METHODS = new Set(["json", "text", "body", "html", "redirect"]);
  * route では reply で返す。c.json でも動くが、宣言とずれたときの赤線が
  * 間違えた値ではなく handler の頭に付き、何を直せばいいかが読めなくなる。
  * HTML・ファイル・リダイレクトも reply から返せるので、c.html / c.body / c.redirect も止める。
- * createHandler を使うファイル（createEndpoint を使わないもの）は見ない。createHandler の API は Result しか
+ * createHandler を使うファイル（createEndpoint を使わないもの）は見ない。createHandler の API は Response を
  * 返せない（型で止まる）し、response の無い handler は c.body や c.redirect で Response を返すものなので
  */
 export default {

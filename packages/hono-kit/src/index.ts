@@ -59,7 +59,6 @@ export {
   NotFound,
   Unauthorized,
   type Failure,
-  type FailureKind,
 } from "./failures.js";
 export {
   fail,
@@ -67,7 +66,8 @@ export {
   NotAcceptable,
   onError,
   ValidationError,
-  type AnyFailure,
+  type FailureMap,
+  type FailureStatus,
   type HttpError,
 } from "./failure.js";
 export {

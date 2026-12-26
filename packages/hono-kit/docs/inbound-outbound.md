@@ -94,12 +94,12 @@ The connections live in a Durable Object, one per room (a workspace, a document)
 
 ## mailer / gateway
 
-- A failure of an outside service is a `Failure` with `kind: "upstream"` (502)
+- A failure of an outside service is declared under 502 (`response: { 200: ..., 502: PaymentFailed }`)
 - When a dummy "collects what was sent", **it cannot keep an array at module scope** (`no-module-scope-state`). Take the outbox as an argument, like `dummy(outbox: Mail[])`
 
 ## Failures only an entry point has
 
-A failure that belongs to the entry point, not to a thing (a webhook signature that does not match), is made with `httpError(code, status, message)`.
+A failure that belongs to the entry point, not to a thing (a webhook signature that does not match), is written next to it and declared like any other (`response: { 200: ..., 401: BadSignature }`). Plain middleware has no declaration: it throws `fail(httpError(code, status, message))`.
 
 ## Replacing external services in tests
 

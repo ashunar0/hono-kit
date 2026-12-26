@@ -18,7 +18,7 @@ export const GET = createEndpoint(
         "application/json": page,
         "text/html": (data: Page) => <h1>{data.id}</h1>,
       },
-      ...errorResponses(NotFound),
+      ...errorResponses({ 404: NotFound }),
     },
   },
   async (c, reply) => {

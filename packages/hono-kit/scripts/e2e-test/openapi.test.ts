@@ -1,4 +1,4 @@
-import { allowAnonymous, createApp, createHandler, ok, pageQuerySchema, pageResponseSchema, registerEndpoint } from "hono-kit";
+import { allowAnonymous, createApp, createHandler, pageQuerySchema, pageResponseSchema, registerEndpoint } from "hono-kit";
 import { openapiDocument } from "hono-kit/openapi";
 import { expect, it } from "vitest";
 import { z } from "zod";
@@ -27,9 +27,9 @@ registerEndpoint(
     {
       auth: allowAnonymous,
       query: pageQuerySchema(plain(z.object({ author: z.string().optional() }))),
-      response: pageResponseSchema(book),
+      response: { 200: pageResponseSchema(book) },
     },
-    () => ok({ items: [], nextCursor: null }),
+    () => ({ items: [], nextCursor: null }),
   ),
 );
 

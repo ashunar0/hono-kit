@@ -2,6 +2,52 @@
 
 What changed in each version of hono-kit, and how to rewrite an app for what breaks. Versions before 0.6.0 are not listed.
 
+## Unreleased
+
+### Breaking
+
+- **The status of a failure is written where it is returned, not in the failure.** `kind` and the table from kinds to statuses are gone (`FailureKind` and `AnyFailure` too), and so is the `failures` option of `createHandler`. `response` holds everything the API answers, by status. A status other than 200 takes failures only, and must be 4xx or 5xx; a code under two statuses in one declaration is a type error
+
+  ```ts
+  // before
+  const EventFull = { code: "EVENT_FULL", kind: "conflict", message: "Full" } as const;
+  createHandler({ auth, response: eventSchema, failures: [NotFound, EventFull] }, ...);
+  // after
+  const EventFull = { code: "EVENT_FULL", message: "Full" } as const;
+  createHandler({ auth, response: { 200: eventSchema, 404: NotFound, 409: EventFull } }, ...);
+  ```
+
+  The statuses the kinds had: `unauthenticated` 401, `forbidden` 403, `notFound` 404, `conflict` 409, `unprocessable` 422, `upstream` 502. Remove every `kind`: one left behind is not an error, and does nothing
+- **`guard` takes failures by status and a function that returns**, instead of a list and a middleware. What it returns is in `c.var`, and its type comes from there; `err(code)` turns away; nothing lets through. An undeclared failure is now a type error. The type `Guard<M, E>` is now `Guard<F, V>` (the failures, the variables)
+
+  ```ts
+  // before
+  guard([Unauthorized], defineMiddleware<{ Variables: { currentUser: CurrentUser } & DepsVariables }>(async (c, next) => {
+    const user = await getCurrentUser(c);
+    if (user === null) throw fail(Unauthorized);
+    c.set("currentUser", user);
+    await next();
+  }));
+  // after
+  guard({ 401: Unauthorized }, async (c) => {
+    const user = await getCurrentUser(c);
+    if (user === null) return err(Unauthorized.code);
+    return { currentUser: user };
+  });
+  ```
+
+  A function several guards share returns a `Result` instead of throwing, and the guard returns it as it is. What works after `await next()` too stays plain middleware
+- **`Result` is made with `ok()` and `err()` only.** Their return values carry a mark, so that a body such as `{ ok: false }` is not taken for a failure. An object written by hand (`{ ok: true, value }`) no longer type-checks as a `Result`: use `ok(value)`. Narrowing with `result.ok` and `toEqual({ ok: true, value })` in tests work as before. A copy (`{ ...result }`, `structuredClone`, JSON, the RPC of a Durable Object) loses the mark: make it again with `ok()` or `err()`
+- `fail()` takes only a failure with its own status: `throw fail(httpError("RATE_LIMITED", 429, "Too many requests"))`. `fail(Forbidden)` is a type error. It is for plain middleware; a guard and a handler return `err(code)`
+- `errorResponses`, for the deprecated `createEndpoint`, takes failures by status: `...errorResponses(NotFound, Taken)` becomes `...errorResponses({ 404: NotFound, 409: Taken })`. An `httpError(...)` is still passed as it is. The rest of `createEndpoint` does not change
+
+### Changed
+
+- The handler of an API returns the success as it is: `return eventResponse(event)` instead of `return ok(eventResponse(event))`. `ok(...)` still works, and so does returning a function's `Result`
+- When a guard and the handler have the same code under different statuses, each answers with its own. `hc` and the OpenAPI document show both
+- A guard's failure may have `details`
+- A failure that a guard and the handler both declare is listed once in the OpenAPI document, not twice
+
 ## 0.21.0
 
 ### Added

@@ -3,9 +3,10 @@
  * It fills what Hono's defineHandler leaves to the app: who may call (auth, required), the app's Env on c
  * (c.var.deps, c.get("now"), c.var.currentUser) and, for an API, the failures it may return.
  *
- * - With `response` (an API): the handler returns a Result. ok is checked with response (keys it does not have are
- *   left out) and sent as 200 JSON; err is sent as JSON with the status of its kind. Only the failures in `failures`
- *   and those of the guards may be returned in err. hc and OpenAPI see both
+ * - With `response` (an API): the success schema under 200 and the failures under their statuses. The handler returns
+ *   the success as it is: it is checked with the schema (keys it does not have are left out) and sent as 200 JSON.
+ *   It returns a failure as err(code), sent as JSON with the status it is declared under. Only the failures declared
+ *   there and those of the guards may be returned. A function's Result is returned as it is. hc and OpenAPI see both
  * - Without it (a page): the handler returns a Response (`c.render(...)`). A failure of auth, middleware or input is
  *   shown on the app's error page (errorPage)
  *
@@ -14,6 +15,7 @@
  */
 import type { Context } from "hono";
 import { defineHandler } from "hono/handler";
+import { routePath } from "hono/route";
 import type { H } from "hono/types";
 
 import {
@@ -21,21 +23,26 @@ import {
   createRoute,
   errorResponses,
   findDeclaredFailure,
+  returnableFailures,
   type BuiltRoute,
+  type ErrorOf,
   type ErrorResponses,
   type GuardErrorsOf,
 } from "./endpoint.js";
 import { rememberPage } from "./error-page.js";
 import {
+  codeAndDetails,
   errorBody,
   markStarted,
   markValidating,
-  type AnyFailure,
-  type HttpError,
-  type ToHttpError,
+  type DeclaredError,
+  type FailureMap,
+  type FailureMapMistakes,
+  type HttpErrorsOf,
+  type ReturnedError,
 } from "./failure.js";
 import type { RegisteredEnv } from "./register.js";
-import type { Result } from "./result.js";
+import { isResult, type Err, type Ok, type Plain } from "./result.js";
 import {
   requireJsonBody,
   ROUTE,
@@ -67,10 +74,12 @@ export type HandlerOptions = {
   cookie?: AnySchema;
   /** The JSON body */
   json?: AnySchema;
-  /** The success, sent as 200 JSON. Written: an API that returns a Result. Left out: a page that returns a Response */
-  response?: AnySchema;
-  /** The failures the handler may return in err. Only with response */
-  failures?: readonly AnyFailure[];
+  /**
+   * What an API answers, by status: the success schema under 200, and the failures the handler may return in err
+   * under 4xx and 5xx (`{ 200: eventSchema, 404: NotFound, 409: [EventFull, EventCancelled] }`).
+   * Left out: a page, which returns a Response
+   */
+  response?: { readonly 200: AnySchema } & FailureMap;
 };
 
 const INPUTS = ["param", "query", "header", "cookie", "json"] as const;
@@ -78,11 +87,8 @@ type InputPart = (typeof INPUTS)[number];
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
-type FailuresOf<O> = O extends {
-  failures: infer F extends readonly AnyFailure[];
-}
-  ? F[number]
-  : never;
+/** The failures written in response */
+type OwnFailures<O> = O extends { response: infer R } ? HttpErrorsOf<R> : never;
 
 /**
  * The options seen as a route declaration (as createEndpoint writes it), so that the types of hc, OpenAPI and
@@ -94,8 +100,8 @@ export type HandlerDeclaration<O extends HandlerOptions> = {
     ? Mutable<M>
     : [];
   request: { [K in keyof O & InputPart]: O[K] };
-  responses: O extends { response: infer S extends AnySchema }
-    ? { 200: S } & ErrorResponses<ToHttpError<FailuresOf<O>>>
+  responses: O extends { response: { 200: infer S extends AnySchema } }
+    ? { 200: S } & ErrorResponses<OwnFailures<O>>
     : {};
 };
 
@@ -115,33 +121,34 @@ export type HandlerInput<O extends HandlerOptions> = {
     : never;
 };
 
-/** The failures err may hold: those written in failures and those of the guards (not ValidationError) */
+/**
+ * The failures err may hold: those written in response and those of the guards (not ValidationError).
+ * For a code both have, the handler's own, as returnableFailures finds it
+ */
 type ReturnableFailure<O extends HandlerOptions> =
-  | ToHttpError<FailuresOf<O>>
-  | GuardErrorsOf<O["auth"]>
-  | GuardErrorsOf<O extends { middleware: infer M } ? M : never>;
+  | OwnFailures<O>
+  | Exclude<
+      | GuardErrorsOf<O["auth"]>
+      | GuardErrorsOf<O extends { middleware: infer M } ? M : never>,
+      { code: OwnFailures<O>["code"] }
+    >;
 
-/** What err holds for one failure: its code, or its code with its details when it declares them */
-type ErrorOf<E extends HttpError> = E extends {
-  details: infer D extends AnySchema;
-}
-  ? { readonly code: E["code"]; readonly details: InferOutput<D> }
-  : E["code"];
-
-/** What the handler returns: a Result for an API (with response), a Response for a page */
+/**
+ * What the handler returns: for an API (with response), the success as it is, a declared failure in err, or a
+ * function's Result; for a page, a Response
+ */
 export type HandlerReturn<O extends HandlerOptions> = O extends {
-  response: infer S extends AnySchema;
+  response: { 200: infer S extends AnySchema };
 }
-  ? Result<InferInput<S>, ErrorOf<ReturnableFailure<O>>>
+  ?
+      | Plain<InferInput<S>>
+      | Ok<InferInput<S>>
+      | Err<ErrorOf<ReturnableFailure<O>>>
   : Response;
 
-/** failures has no use without response: a page answers its failures with Responses of its own */
-type FailuresNeedResponse<O> = O extends { failures: unknown }
-  ? O extends { response: unknown }
-    ? unknown
-    : {
-        readonly failures: "failures are for an API: write response (the success schema) too, and return a Result";
-      }
+/** A failure under a status that is not one's, or a code under two: underlined there */
+type ResponseMistakes<O> = O extends { response: infer R }
+  ? { readonly response: FailureMapMistakes<R, 200> }
   : unknown;
 
 declare const HANDLER_DECLARATION: unique symbol;
@@ -162,24 +169,28 @@ type Define = (
   options: Partial<Record<InputPart, AnySchema>>,
 ) => (...handlers: [...H[], (c: Context, input: unknown) => unknown]) => H;
 
-/** Turns an API's Result into its Response */
+/** Turns what an API's handler returned into its Response */
 const respond = async (
   c: Context,
-  route: RouteConfig,
-  response: AnySchema,
-  result: Result<unknown, string | { code: string; details: unknown }>,
+  success: AnySchema,
+  failures: readonly DeclaredError[],
+  returned: unknown,
 ) => {
-  if (result.ok)
-    return c.json(
-      (await checkSuccess(response, result.value, c)) as object,
-      200,
+  let body = returned;
+  if (isResult(returned)) {
+    if (!returned.ok) {
+      const { code, details } = codeAndDetails(returned.error as ReturnedError);
+      const { status, message } = findDeclaredFailure(failures, code, c);
+      return c.json(errorBody(code, message, details), status);
+    }
+    body = returned.value;
+  }
+  // The types stop it. If one gets here (an any), its ok and status must not be checked as if they were the body
+  if (body instanceof Response)
+    throw new Error(
+      `${c.req.method} ${routePath(c)} declares response, so its handler returns the body, not a Response`,
     );
-  const { code, details } =
-    typeof result.error === "string"
-      ? { code: result.error, details: undefined }
-      : result.error;
-  const declared = findDeclaredFailure(route, code, c);
-  return c.json(errorBody(code, declared.message, details), declared.status);
+  return c.json((await checkSuccess(success, body, c)) as object, 200);
 };
 
 /**
@@ -187,62 +198,58 @@ const respond = async (
  * in a variable and shared away from the file.
  * ```ts
  * export const POST = createHandler(
- *   { auth: requireAuth, param: z.object({ id: z.string() }), response: eventSchema, failures: [NotFound] },
+ *   { auth: requireAuth, param: z.object({ id: z.string() }), response: { 200: eventSchema, 404: NotFound } },
  *   async (c, { param }) => {
  *     const result = await cancelEvent(c.var.deps.db, param.id);
  *     if (!result.ok) return result;
- *     return ok(eventResponse(result.value));
+ *     return eventResponse(result.value);
  *   },
  * );
  * ```
  */
 export const createHandler = <const O extends HandlerOptions>(
-  options: O & AuthSetsCurrentUser<O> & FailuresNeedResponse<O>,
+  options: O & AuthSetsCurrentUser<O> & ResponseMistakes<O>,
   handler: (
     c: HandlerContext<O>,
     input: HandlerInput<O>,
   ) => MaybePromise<HandlerReturn<O>>,
 ): CreatedHandler<HandlerDeclaration<O>> => {
-  const {
-    auth,
-    middleware = [],
-    response,
-    failures = [],
-  } = options as HandlerOptions;
+  const { auth, middleware = [], response } = options as HandlerOptions;
+  const { 200: success, ...declared } = response ?? {};
   const inputs: Partial<Record<InputPart, AnySchema>> = {};
   for (const part of INPUTS) {
     const schema = (options as HandlerOptions)[part];
     if (schema !== undefined) inputs[part] = schema;
   }
-  const route = createRoute({
+  const config: RouteConfig = {
     method: "get",
     path: "",
     auth,
     middleware: [...middleware],
     request: inputs,
-    responses: response
-      ? { ...errorResponses(...failures), 200: response }
-      : {},
-  });
+    responses: success ? { ...errorResponses(declared), 200: success } : {},
+  };
+  const route = createRoute(config);
+  const failures = returnableFailures(config);
   const run = handler as (c: Context, input: unknown) => MaybePromise<unknown>;
 
   // A page is marked first, so that a failure of auth or of the input is shown on the error page.
   // auth and middleware run, then the input is validated (Hono's defineHandler), then the handler.
   // What they throw goes to onError where it is thrown (Hono's composeHandlers)
   const composed = (defineHandler as unknown as Define)(inputs)(
-    ...(response ? [] : [rememberPage]),
+    ...(success ? [] : [rememberPage]),
     ...[auth].flat(),
     ...middleware,
     ...(inputs.json ? [requireJsonBody] : []),
     // Only an API is in the OpenAPI document. A page answers HTML, which it does not describe
-    response
+    success
       ? Object.assign(markValidating(), { [ROUTE]: route })
       : markValidating(),
     async (c: Context, input: unknown) => {
       markStarted(c);
       const returned = await run(c, input);
-      if (response === undefined) return returned;
-      return respond(c, route, response, returned as Result<unknown, string>);
+      if (success === undefined) return returned;
+      return respond(c, success, failures, returned);
     },
   );
 

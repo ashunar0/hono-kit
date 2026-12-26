@@ -1,4 +1,4 @@
-import type { Context, MiddlewareHandler, TypedResponse } from "hono";
+import type { Context, Env, MiddlewareHandler, TypedResponse } from "hono";
 import { defineMiddleware } from "hono/handler";
 import { routePath } from "hono/route";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -7,15 +7,19 @@ import type { JSONParsed } from "hono/utils/types";
 import { type ContentMap, isContentMap, negotiate } from "./content.js";
 import { errorPageFor } from "./error-page.js";
 import {
+  codeAndDetails,
   errorBody,
   fail,
+  HnkError,
+  httpErrorsOf,
   NotAcceptable,
-  toHttpError,
   ValidationError,
-  type AnyFailure,
   type DeclaredError,
+  type FailureMap,
+  type FailureMapMistakes,
   type HttpError,
-  type ToHttpError,
+  type HttpErrorsOf,
+  type ReturnedError,
 } from "./failure.js";
 import { logUnhandled } from "./log.js";
 import { type FileBody, type FileResponse, isFile } from "./file.js";
@@ -31,6 +35,7 @@ import type {
   RegisteredDeps,
   RegisteredEnv,
 } from "./register.js";
+import { isResult, type Err, type Ok, type Plain } from "./result.js";
 import {
   type AnySchema,
   type RouteConfig,
@@ -166,29 +171,47 @@ type ErrorResponse = ReturnType<typeof described> & {
 };
 
 /** Merges failures with the same status into one response. Codes become a union of literals; messages are kept per code */
-const errorResponseOf = (errors: readonly DeclaredError[]): ErrorResponse => ({
-  ...described(
-    errorSchema(errors),
-    errors.map((e) => e.message).join(" / "),
-  ),
-  [DECLARED_ERRORS]: errors,
-});
+const errorResponseOf = (given: readonly DeclaredError[]): ErrorResponse => {
+  // A guard and the handler may both declare the same failure (Forbidden): it is listed once
+  const errors = given.filter(
+    (e, i) =>
+      given.findIndex(
+        (o) =>
+          o.code === e.code &&
+          o.message === e.message &&
+          o.details === e.details,
+      ) === i,
+  );
+  return {
+    ...described(
+      errorSchema(errors),
+      errors.map((e) => e.message).join(" / "),
+    ),
+    [DECLARED_ERRORS]: errors,
+  };
+};
+
+/** What errorResponses takes: failures by status, or one that carries its own (httpError) */
+type GivenFailures = FailureMap | HttpError;
+type ErrorsOfGiven<T> = T extends HttpError ? T : HttpErrorsOf<T>;
 
 /**
- * The failure part of responses. Failures carry their status, so you do not write it by hand.
- * `responses: { 200: invoiceSchema, ...errorResponses(Unauthorized, NotFound) }`
+ * The failure part of responses, for createEndpoint.
+ * `responses: { 200: invoiceSchema, ...errorResponses({ 404: NotFound, 409: [Taken, Closed] }) }`
  * Several failures with the same status are merged into one response, so none is lost
  */
-export const errorResponses = <const T extends readonly AnyFailure[]>(
+export const errorResponses = <const T extends readonly GivenFailures[]>(
   ...failures: T
 ) => {
   const byStatus = new Map<number, DeclaredError[]>();
-  for (const e of failures.map(toHttpError) as DeclaredError[])
+  for (const e of failures.flatMap((given): readonly DeclaredError[] =>
+    "status" in given ? [given] : httpErrorsOf(given),
+  ))
     byStatus.set(e.status, [...(byStatus.get(e.status) ?? []), e]);
 
   return Object.fromEntries(
     [...byStatus].map(([status, group]) => [status, errorResponseOf(group)]),
-  ) as unknown as ErrorResponses<ToHttpError<T[number]>>;
+  ) as unknown as ErrorResponses<ErrorsOfGiven<T[number]>>;
 };
 
 export type ErrorResponses<E extends HttpError> = {
@@ -218,31 +241,114 @@ const mergeResponses = (
 
 const GUARD_ERRORS: unique symbol = Symbol("hnk.guardErrors");
 
-/** Middleware that carries the failures it may return */
-export type Guard<
-  M extends MiddlewareHandler,
-  E extends readonly AnyFailure[],
-> = M & {
-  readonly [GUARD_ERRORS]: E;
+/** Middleware made by guard(): it carries the failures it may return (F), and sets V in c.var */
+export type Guard<F extends FailureMap, V extends object = {}> =
+  MiddlewareHandler<{ Variables: V }> & {
+    readonly [GUARD_ERRORS]: F;
+  };
+
+/** What a guard may return: what it sets in c.var, a declared failure, a function's Result, or nothing */
+type GuardReturn<F extends FailureMap> =
+  | Plain<object>
+  | void
+  | undefined
+  | Ok<Plain<object> | void | undefined>
+  | Err<ErrorOf<HttpErrorsOf<F>>>;
+
+/** What it lets through with: the failures left out, an ok opened */
+type PassedOf<R> = R extends Err<unknown>
+  ? never
+  : R extends Ok<infer T>
+    ? T
+    : R;
+
+type KeysOf<O> = O extends object ? keyof O : never;
+type ValueAt<O, K> = O extends object ? (K extends keyof O ? O[K] : never) : never;
+/** never when every way through sets K */
+type NotSetting<O, K extends PropertyKey> = O extends {
+  readonly [P in K]: unknown;
+}
+  ? never
+  : "not set";
+
+/** What c.var gets. A key that is not set every time it lets through is optional, so auth does not take it for currentUser */
+type VarsOf<O> = {
+  [K in KeysOf<O> as [NotSetting<O, K>] extends [never] ? K : never]: ValueAt<
+    O,
+    K
+  >;
+} & {
+  [K in KeysOf<O> as [NotSetting<O, K>] extends [never]
+    ? never
+    : K]?: ValueAt<O, K>;
 };
 
 /**
- * Gives a middleware the failures it may return. Put it in an endpoint's auth (or middleware) and
- * those failures are added to responses automatically. `export const requireAuth = guard([Unauthorized], ...)`
+ * Middleware that decides who gets through. Put it in auth (or middleware): the failures it may return are declared
+ * for the handler, and what it returns is in c.var, typed from what is returned.
+ * ```ts
+ * export const requireAuth = guard({ 401: Unauthorized }, async (c) => {
+ *   const user = await getCurrentUser(c);
+ *   if (user === null) return err(Unauthorized.code);
+ *   return { currentUser: user };
+ * });
+ * ```
+ * c is the app's Env. To read what a guard before it set, annotate it: `(c: Context<RegisteredEnv & { Variables: { member: Member } }>) => ...`.
+ * Returning nothing lets through and sets nothing. What has work to do after the handler (`await next()`) is plain middleware
  */
 export const guard = <
-  const F extends readonly AnyFailure[],
-  M extends MiddlewareHandler,
+  const F extends FailureMap,
+  R extends GuardReturn<F>,
+  E extends Env = RegisteredEnv,
 >(
-  failures: F,
-  middleware: M,
-): Guard<M, F> => Object.assign(middleware, { [GUARD_ERRORS]: failures });
+  failures: F & FailureMapMistakes<F>,
+  check: (c: Context<E>) => MaybePromise<R>,
+): Guard<F, VarsOf<PassedOf<R>>> => {
+  const declared = httpErrorsOf(failures);
+  const run: MiddlewareHandler = async (c, next) => {
+    let vars: unknown = await check(c);
+    if (isResult(vars)) {
+      if (!vars.ok) {
+        const { code, details } = codeAndDetails(vars.error as ReturnedError);
+        const { status, message } = findDeclaredFailure(declared, code, c);
+        throw new HnkError(code, status, message, details);
+      }
+      vars = vars.value;
+    }
+    // The types stop these. If one gets here (an any), letting it through would open what the guard closes
+    if (
+      vars !== undefined &&
+      (typeof vars !== "object" || vars === null || vars instanceof Response)
+    )
+      throw new Error(
+        "A guard returns what it sets in c.var ({ currentUser }), err(code), or nothing",
+      );
+    for (const [key, value] of Object.entries(vars ?? {})) c.set(key, value);
+    await next();
+  };
+  return Object.assign(run, { [GUARD_ERRORS]: failures as F });
+};
 
 export type GuardErrorsOf<M> = M extends readonly unknown[]
   ? GuardErrorsOf<M[number]>
-  : M extends { readonly [GUARD_ERRORS]: infer E extends readonly AnyFailure[] }
-    ? ToHttpError<E[number]>
+  : M extends { readonly [GUARD_ERRORS]: infer F extends FailureMap }
+    ? HttpErrorsOf<F>
     : never;
+
+/** The failures of the guards in auth and middleware, in the order they run */
+const guardErrorsOf = (config: RouteConfig): DeclaredError[] =>
+  (
+    [config.auth, config.middleware ?? []].flat() as {
+      [GUARD_ERRORS]?: FailureMap;
+    }[]
+  ).flatMap((m) => httpErrorsOf(m[GUARD_ERRORS] ?? {}));
+
+/** What err holds for one failure: its code, or its code with its details when it declares them */
+export type ErrorOf<E extends HttpError> = E extends {
+  details: infer D extends AnySchema;
+}
+  ? { readonly code: E["code"]; readonly details: InferOutput<D> }
+  : E["code"];
 
 const INPUT_PARTS = ["param", "query", "header", "cookie", "json"] as const;
 
@@ -327,12 +433,7 @@ type WithAutoErrors<R extends RouteConfig> = Omit<R, "responses"> & {
  * need not be written in responses. Write only the failures the handler returns
  */
 export const createRoute = <const R extends RouteConfig>(config: R) => {
-  const middleware = [config.auth, config.middleware ?? []].flat() as {
-    [GUARD_ERRORS]?: readonly AnyFailure[];
-  }[];
-  const auto: HttpError[] = middleware.flatMap((m) =>
-    (m[GUARD_ERRORS] ?? []).map(toHttpError),
-  );
+  const auto: HttpError[] = guardErrorsOf(config);
   if (INPUT_PARTS.some((part) => config.request?.[part] !== undefined))
     auto.push(ValidationError);
   if (isContentMap(config.responses[200])) auto.push(NotAcceptable);
@@ -393,7 +494,7 @@ type DeclaredFailure<R extends RouteConfig> = R extends {
  * With `never` here, the reason for the red squiggle would be unreadable
  */
 type NoFailureDeclared =
-  "This route declares no failures. Add ...errorResponses(NotFound, ...) to responses";
+  "This route declares no failures. Add ...errorResponses({ 404: NotFound, ... }) to responses";
 
 /** Returns the declared status for each failure code, keeping "NOT_FOUND means 404" in the type */
 type FailureResponse<R extends RouteConfig, K> = {
@@ -533,18 +634,25 @@ export const checkSuccess = async (schema: AnySchema, body: unknown, c: Context)
   return checked.value;
 };
 
-/** Finds the failure for that code in the declaration, which knows its status and message */
-export const findDeclaredFailure = (route: RouteConfig, code: string, c: Context) => {
-  for (const [status, response] of Object.entries(route.responses)) {
-    const declared = (response as Partial<ErrorResponse>)[
-      DECLARED_ERRORS
-    ]?.find((e) => e.code === code);
-    if (declared)
-      return {
-        status: Number(status) as ContentfulStatusCode,
-        message: declared.message,
-      };
-  }
+/**
+ * The failures a handler may return: its own, then those of its guards in the order they run.
+ * When both have a code under different statuses, what the handler returns has the handler's
+ */
+export const returnableFailures = (config: RouteConfig): DeclaredError[] => [
+  ...Object.values(config.responses).flatMap(
+    (response) => (response as Partial<ErrorResponse>)[DECLARED_ERRORS] ?? [],
+  ),
+  ...guardErrorsOf(config),
+];
+
+/** Finds the failure for that code among them, which knows its status and message */
+export const findDeclaredFailure = (
+  failures: readonly DeclaredError[],
+  code: string,
+  c: Context,
+) => {
+  const declared = failures.find((e) => e.code === code);
+  if (declared) return { status: declared.status, message: declared.message };
   throw new Error(
     `${code} is not declared in the responses of ${c.req.method} ${routePath(c)}`,
   );
@@ -571,6 +679,7 @@ export const buildEndpoint = <const C extends RouteConfig>(
   fn: EndpointFn<C>,
 ) => {
   const route = createRoute(config);
+  const failures = returnableFailures(config);
   const handler: RouteHandler<
     Built<C>,
     RouteConfigToEnv<Built<C>> & RegisteredEnv
@@ -606,12 +715,9 @@ export const buildEndpoint = <const C extends RouteConfig>(
           303,
         );
       },
-      failure: async (
-        error: string | { code: string; details: unknown },
-      ) => {
-        const { code, details } =
-          typeof error === "string" ? { code: error, details: undefined } : error;
-        const declared = findDeclaredFailure(route, code, c);
+      failure: async (error: ReturnedError) => {
+        const { code, details } = codeAndDetails(error);
+        const declared = findDeclaredFailure(failures, code, c);
         const page = await errorPageFor(c, { code, ...declared });
         return (
           page ??

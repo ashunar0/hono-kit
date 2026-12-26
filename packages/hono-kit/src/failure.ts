@@ -1,9 +1,13 @@
 import type { Context, ErrorHandler, MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
-import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type {
+  ClientErrorStatusCode,
+  ContentfulStatusCode,
+  ServerErrorStatusCode,
+} from "hono/utils/http-status";
 import { errorPageFor } from "./error-page.js";
-import type { Failure, FailureKind } from "./failures.js";
+import type { Failure } from "./failures.js";
 import { logUnhandled } from "./log.js";
 import {
   hnkSchema,
@@ -27,46 +31,80 @@ export type DeclaredError = HttpError & {
   readonly details?: StandardSchema<any, any>;
 };
 
-/**
- * Maps failure kinds to HTTP statuses. Only this one place holds it (same idea as Go's errors.go or gRPC status codes).
- * Add a kind only when a failure appears that none of the existing ones can express
- */
-const FAILURE_STATUS = {
-  unauthenticated: 401,
-  forbidden: 403,
-  notFound: 404,
-  conflict: 409,
-  unprocessable: 422,
-  upstream: 502,
-} as const satisfies Record<FailureKind, ContentfulStatusCode>;
+/** The statuses a failure may have: 4xx and 5xx */
+export type FailureStatus = ClientErrorStatusCode | ServerErrorStatusCode;
 
-/** Failures errorResponses accepts. A Failure gets its status from its kind; an HttpError carries its own */
-export type AnyFailure = Failure | HttpError;
+/** Failures by status, as an API or a guard declares them: `{ 404: NotFound, 409: [EventFull, EventCancelled] }` */
+export type FailureMap = {
+  readonly [S in FailureStatus]?: Failure | readonly Failure[];
+};
 
-/** Turns a Failure into an HttpError with the status of its kind. An HttpError is returned as is */
-export type ToHttpError<F extends AnyFailure> =
-  F extends Failure<infer K, infer Kind>
-    ? HttpError<K, (typeof FAILURE_STATUS)[Kind]> &
+type OneOf<T> = T extends readonly unknown[] ? T[number] : T;
+
+type ToHttpError<F, S extends FailureStatus> =
+  F extends Failure<infer K>
+    ? HttpError<K, S> &
         (F extends { details: infer D extends StandardSchema<any, any> }
           ? { readonly details: D }
           : unknown)
-    : F;
+    : never;
 
-export const toHttpError = <const F extends AnyFailure>(
-  failure: F,
-): ToHttpError<F> =>
-  ("status" in failure
-    ? failure
-    : {
-        ...httpError(
-          failure.code,
-          FAILURE_STATUS[failure.kind],
-          failure.message,
-        ),
-        ...(failure.details && { details: failure.details }),
-      }) as ToHttpError<F>;
+/** A key as a number: a key that came through a spread (`{ ...common, 404: NotFound }`) is "404" in the type */
+type StatusOfKey<K> = K extends `${infer N extends number}` ? N : K;
+type StatusesOf<M> = StatusOfKey<keyof M> & FailureStatus;
+type FailureAt<M, S extends PropertyKey> = M extends {
+  readonly [P in S]?: infer F;
+}
+  ? OneOf<F>
+  : never;
 
-/** `export const NotFound = httpError("NOT_FOUND", 404, "Not found");` */
+/** Every failure of a FailureMap, each with the status it is under */
+export type HttpErrorsOf<M> = {
+  [S in StatusesOf<M>]: ToHttpError<FailureAt<M, S>, S>;
+}[StatusesOf<M>];
+
+export const httpErrorsOf = (failures: FailureMap): DeclaredError[] =>
+  Object.entries(failures).flatMap(([status, given]) =>
+    [given ?? []].flat().map(({ code, message, details }: Failure) => ({
+      ...httpError(code, Number(status) as FailureStatus, message),
+      ...(details && { details }),
+    })),
+  );
+
+/** The literal codes under that status */
+type CodeAt<M, S> = S extends FailureStatus
+  ? FailureAt<M, S> extends infer F
+    ? F extends { code: infer K extends string }
+      ? string extends K
+        ? never
+        : K
+      : never
+    : never
+  : never;
+
+/** The statuses that share a code with another one */
+type RepeatedStatus<M> = {
+  [S in StatusesOf<M>]: [
+    Extract<CodeAt<M, S>, CodeAt<M, Exclude<StatusesOf<M>, S>>>,
+  ] extends [never]
+    ? never
+    : S;
+}[StatusesOf<M>];
+
+/**
+ * What is wrong in a declaration, by status, to underline it with the reason ({} when nothing is).
+ * Success: the status of the success schema, when the declaration has one
+ */
+export type FailureMapMistakes<M, Success = never> = {
+  readonly [S in Exclude<
+    StatusOfKey<keyof M>,
+    Success | FailureStatus
+  >]: "A failure is under 4xx or 5xx, and the success under 200";
+} & {
+  readonly [S in RepeatedStatus<M>]: "This code is under another status too. In one declaration, a code has one status";
+};
+
+/** A failure with its status, for what has no declaration to say it: `throw fail(httpError("RATE_LIMITED", 429, "Too many requests"))` */
 export const httpError = <
   const K extends string,
   const S extends ContentfulStatusCode,
@@ -153,17 +191,19 @@ export const invalid = (issues: readonly StandardIssue[]) => {
 };
 
 /**
- * Creates a failure raised at the HTTP entry point. Outside handlers, e.g. in middleware: `throw fail(Unauthorized)`.
- * A failure that declares details is returned with them through reply.failure, never thrown
+ * Creates a failure raised in plain middleware: `throw fail(httpError("RATE_LIMITED", 429, "Too many requests"))`.
+ * A handler and a guard return err(code) instead, which their types check
  */
 export const fail = (
-  failure: (HttpError | Failure) & { readonly details?: undefined },
+  failure: HttpError & { readonly details?: undefined },
   message = failure.message,
-) => {
-  const error = toHttpError(failure);
+) => new HnkError(failure.code, failure.status, message);
 
-  return new HnkError(error.code, error.status, message);
-};
+/** What err holds: a code, or a code with its details */
+export type ReturnedError = string | { code: string; details: unknown };
+
+export const codeAndDetails = (error: ReturnedError) =>
+  typeof error === "string" ? { code: error, details: undefined } : error;
 
 export const errorBody = (code: string, message: string, details?: unknown) => ({
   error: details === undefined ? { code, message } : { code, message, details },

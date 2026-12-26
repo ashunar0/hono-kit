@@ -108,7 +108,7 @@ export type Endpoint<D extends EndpointDeclaration> = readonly H[] & {
 /**
  * One endpoint. `export const GET = createEndpoint({ auth, request, responses }, async (c, reply) => ...)`.
  * routes.gen.ts registers it with registerEndpoint
- * @deprecated Use createHandler: `createHandler({ auth, param, response, failures }, async (c, input) => ok(...))`.
+ * @deprecated Use createHandler: `createHandler({ auth, param, response: { 200: schema, 404: NotFound } }, async (c, input) => body)`.
  * What an API answers no longer depends on Accept; a page returns a Response of its own
  */
 export const createEndpoint = <const D extends EndpointDeclaration>(
@@ -234,14 +234,14 @@ export type AuthSetsCurrentUser<D> = D extends { auth: infer A }
   ? IsAny<EnvOfAuth<A>> extends true
     ? {
         readonly auth: {
-          readonly "auth's Env is any": "give it one, e.g. defineMiddleware<{ Variables: { currentUser: CurrentUser } }>(...)";
+          readonly "auth's Env is any": "make it with guard, e.g. guard({ 401: Unauthorized }, async (c) => ... return { currentUser: user })";
         };
       }
     : // In a list, one that sets it is enough
       [Extract<EnvOfAuth<A>, { Variables: { currentUser: unknown } }>] extends [never]
       ? {
           readonly auth: {
-            readonly "auth must set currentUser": "a guard sets who is signed in: defineMiddleware<{ Variables: { currentUser: CurrentUser } }>(...), or currentUser: null for anyone";
+            readonly "auth must set currentUser": "a guard returns who is signed in each time it lets through: guard({ 401: Unauthorized }, async (c) => ... return { currentUser: user }), or currentUser: null for anyone";
           };
         }
       : unknown

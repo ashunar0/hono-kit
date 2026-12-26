@@ -10,11 +10,12 @@ export const GET = createHandler(
   {
     auth: requireAuth,
     param: z.object({ id: z.string() }),
-    response: invoiceResponseSchema,
-    failures: [NotFound],
+    response: { 200: invoiceResponseSchema, 404: NotFound },
   },
   async (c, { param }) => {
-    return mapOk(await findInvoice(c.var.deps.db, param.id), invoiceResponse);
+    const invoice = await findInvoice(c.var.deps.db, param.id);
+    if (invoice === null) return err(NotFound.code);
+    return invoiceResponse(invoice);
   },
 );
 ```
@@ -24,10 +25,9 @@ export const GET = createHandler(
 - `auth` (required): who may call it, a guard (`requireAuth`, `optionalAuth`, `allowAnonymous`, or the app's own). It runs first and sets `c.var.currentUser`. Several go in a list and run in the order written; one of them must set `currentUser`: `auth: [requireSameOrigin((env) => env.APP_URL), requireAuth]`
 - `middleware`: other middleware, run after `auth`, in order. The failures of a `guard(...)` among them are declared automatically. Middleware for the whole app (logs, CORS) goes in `src/main.ts` with `app.use`
 - `param` / `query` / `header` / `cookie` / `json`: the input, validated before the handler. The handler receives it as its second argument (`{ param }`); a failed one is `VALIDATION_ERROR` (400), and `json` needs `Content-Type: application/json`
-- `response`: the success, sent as 200 JSON. It makes the handler an API: the handler returns a `Result` and nothing else (the type stops a `Response`)
-- `failures`: the failures the handler may return in `err`, besides those of the guards (`Unauthorized` for `requireAuth`). Only with `response`
+- `response`: what it answers, by status: the success schema under 200, and the failures the handler may return in `err` under 4xx and 5xx, several under one status in a list (`409: [EventFull, EventCancelled]`). Those of the guards (`Unauthorized` for `requireAuth`) and `VALIDATION_ERROR` are added on their own. It makes the handler an API: the type stops a `Response`
 
-`c` is typed with the app's Env (`c.var.deps`, `c.get("now")`), what the guards set (`c.var.currentUser`) and the input. What the handler returns becomes the response: `ok(body)` is checked with `response` and sent as 200 JSON, `err(code)` (or a `Result` from a function, returned as it is) as JSON with the status of the failure's kind. `mapOk(result, change)` turns the value of an ok into the response and leaves an err as it is. An `err` whose code is not in `failures` or a guard's is a type error. `hc` and the OpenAPI document see the same success and failures, each code with its status. A handler without `response` is a page ([pages.md](pages.md)): it returns a `Response`, and its failures are shown on the app's error page.
+`c` is typed with the app's Env (`c.var.deps`, `c.get("now")`), what the guards set (`c.var.currentUser`) and the input. What the handler returns becomes the response: a value is checked with the 200 schema and sent as 200 JSON, `err(code)` is sent as JSON with the status it is declared under. A `Result` from a function is returned as it is: `if (!result.ok) return result`. `mapOk(result, change)` turns the value of an ok into the response and leaves an err as it is. An `err` whose code is neither in `response` nor a guard's is a type error. When a guard has the same code under another status, what the handler returns has the handler's. `hc` and the OpenAPI document see the same success and failures, each code with its status. A handler without `response` is a page ([pages.md](pages.md)): it returns a `Response`, and its failures are shown on the app's error page.
 
 What an API answers is fixed by its declaration, not by `Accept`. To send a file (an R2 object) or to send people elsewhere, write a handler without `response` and return a `Response` (`c.body(...)`, `c.redirect(...)`).
 
