@@ -283,7 +283,7 @@ guard({ 401: NotFound }, async () => err("CONFLICT"));
 // @ts-expect-error CONFLICT を宣言していない
 guard({ 401: NotFound }, async (c) => {
   if (c.req.path === "/") return err("CONFLICT");
-  return { ok: true };
+  return { level: 1 };
 });
 // details を宣言した失敗は、details と一緒に返す
 guard({ 409: Late }, () => err({ code: Late.code, details: { by: 1 } }));
@@ -301,6 +301,8 @@ guard({ 403: Forbidden, 404: Forbidden }, () => undefined);
 // Response や、object でない値は返せない（通過したことになってしまう）
 // @ts-expect-error Response
 guard({}, (c) => c.redirect("/login"));
+// @ts-expect-error ok という名前は使えない（コピーした Result と区別できない）
+guard({}, () => ({ ok: true }));
 // @ts-expect-error false
 guard({}, () => false);
 const oldStyle = defineMiddleware<{ Variables: { role: string } }>(async (_c, next) => next());

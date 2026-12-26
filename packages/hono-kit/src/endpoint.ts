@@ -247,13 +247,42 @@ export type Guard<F extends FailureMap, V extends object = {}> =
     readonly [GUARD_ERRORS]: F;
   };
 
+/** ok is not a name for c.var: an object with it is a copied Result (see assertGuardVars) */
+type GuardVars = Plain<object> & { readonly ok?: never };
+
 /** What a guard may return: what it sets in c.var, a declared failure, a function's Result, or nothing */
 type GuardReturn<F extends FailureMap> =
-  | Plain<object>
+  | GuardVars
   | void
   | undefined
-  | Ok<Plain<object> | void | undefined>
+  | Ok<GuardVars | void | undefined>
   | Err<ErrorOf<HttpErrorsOf<F>>>;
+
+/**
+ * Stops what a guard may not let through with. The types stop most of it, but not a copy of a Result, whose type keeps
+ * the mark the copy has lost. Letting any of these through would open what the guard closes, so when in doubt it throws
+ */
+const assertGuardVars = (vars: unknown) => {
+  if (vars === undefined) return;
+  // Compared by depth, not with Object.prototype: structuredClone may answer an object of another realm
+  const isPlainObject =
+    typeof vars === "object" &&
+    vars !== null &&
+    (Object.getPrototypeOf(vars) === null ||
+      Object.getPrototypeOf(Object.getPrototypeOf(vars)) === null);
+  if (!isPlainObject)
+    throw new Error(
+      "A guard returns what it sets in c.var ({ currentUser }), err(code), or nothing",
+    );
+  if ("ok" in vars)
+    throw new Error(
+      "A guard returned a Result that has lost its mark (a spread, structuredClone, JSON or RPC copies it without). Make it again with ok() or err()",
+    );
+  if ("code" in vars && "message" in vars)
+    throw new Error(
+      "A guard returned a failure as it is. Return err(code) to turn the request away",
+    );
+};
 
 /** What it lets through with: the failures left out, an ok opened */
 type PassedOf<R> = R extends Err<unknown>
@@ -315,14 +344,7 @@ export const guard = <
       }
       vars = vars.value;
     }
-    // The types stop these. If one gets here (an any), letting it through would open what the guard closes
-    if (
-      vars !== undefined &&
-      (typeof vars !== "object" || vars === null || vars instanceof Response)
-    )
-      throw new Error(
-        "A guard returns what it sets in c.var ({ currentUser }), err(code), or nothing",
-      );
+    assertGuardVars(vars);
     for (const [key, value] of Object.entries(vars ?? {})) c.set(key, value);
     await next();
   };

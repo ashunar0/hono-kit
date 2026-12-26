@@ -4,8 +4,10 @@ import {
   createHandler,
   err,
   errorPage,
+  fail,
   Forbidden,
   guard,
+  httpError,
   ok,
   registerEndpoint,
   type CreatedHandler,
@@ -120,6 +122,30 @@ it("answers 500 when a guard returns what is not allowed, without running the ha
     const app = appOf(createHandler({ auth: [broken as never, allowAnonymous], response }, handler));
     expect((await app.request("/x", post, env)).status).toBe(500);
   }
+  expect(handler).not.toHaveBeenCalled();
+  log.mockRestore();
+});
+
+// A copy of a Result has lost its mark (a spread, structuredClone, the RPC of a Durable Object, JSON)
+it.each([
+  ["a spread err", () => ({ ...err(Forbidden.code) })],
+  ["a structuredClone of an err", () => structuredClone(err(Forbidden.code))],
+  ["an err through JSON", () => JSON.parse(JSON.stringify(err(Forbidden.code)))],
+  ["an err with no error through JSON", () => JSON.parse(JSON.stringify(err(undefined)))],
+  ["a spread ok", () => ({ ...ok({ name: "a" }) })],
+  ["a structuredClone of an ok", () => structuredClone(ok({ name: "a" }))],
+  ["an ok through JSON", () => JSON.parse(JSON.stringify(ok({ name: "a" })))],
+  ["an err inside an ok", () => ok(err(Forbidden.code))],
+  ["a failure without err()", () => Forbidden],
+  ["an error that was not thrown", () => fail(httpError("NO", 403, "No"))],
+  ["a list", () => [err(Forbidden.code)]],
+])("answers 500 when a guard returns %s, without running the handler", async (_name, returned) => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const handler = vi.fn(() => ({ id: "x" }));
+  const broken = guard({ 403: Forbidden }, () => returned() as never);
+  const app = appOf(createHandler({ auth: [broken as never, allowAnonymous], response }, handler));
+
+  expect((await app.request("/x", post, env)).status).toBe(500);
   expect(handler).not.toHaveBeenCalled();
   log.mockRestore();
 });
