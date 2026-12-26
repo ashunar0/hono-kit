@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { hc } from "hono/client";
-import { createClient } from "hono-kit/client";
+import { createClient, type DataReply } from "hono-kit/client";
 import type { AppType } from "./routes.gen";
 
 // hono-kit と同じ形の失敗を返す、素の Hono のアプリ。hono-kit の handler の書き方には寄らない
@@ -87,6 +87,24 @@ export async function successes() {
   // 応答を宣言していない handler（Response をそのまま返す）は、中身がわからない
   const plain = await api.plain.$get();
   if (!plain.error) true satisfies Same<typeof plain.data, unknown>;
+}
+
+// API を知らないコンポーネントには、値の型だけを書いた関数として渡せる
+export async function asDataReply() {
+  const onJoin: (id: string) => Promise<DataReply<{ ticket: string }>> = (id) =>
+    api.events[":id"].join.$post({ param: { id } });
+
+  const { data, error } = await onJoin("x");
+  if (error) {
+    true satisfies Same<typeof error.status, number | undefined>;
+    true satisfies Same<typeof error.details, unknown>;
+    return;
+  }
+  true satisfies Same<typeof data, { ticket: string }>;
+
+  const join = () => api.events[":id"].join.$post({ param: { id: "x" } });
+  // @ts-expect-error API が返す値の型が違う
+  join satisfies () => Promise<DataReply<{ seat: number }>>;
 }
 
 export function sameAsHc() {

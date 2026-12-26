@@ -87,6 +87,22 @@ export type Reply<R> =
   | { data: DataOf<R>; error: null }
   | { data: null; error: FailureOf<R> | CommonError };
 
+/** Any error of a reply, for code that handles those of several APIs: a function that turns them into the words shown */
+export type ReplyError = {
+  code: string;
+  message: string;
+  status?: number | undefined;
+  details?: unknown;
+};
+
+/**
+ * A reply by its data, for what takes one without knowing the API: `onSave: (body: string) => Promise<DataReply<Post>>`.
+ * The Reply of an API that gives a Post fits it
+ */
+export type DataReply<T> =
+  | { data: T; error: null }
+  | { data: null; error: ReplyError };
+
 /**
  * hc's client with every request answering a Reply. What sends no request ($url, $path, $ws) has hc's own type.
  * The name is looked at first: asking of every path whether it is a function makes a large API slow to check
